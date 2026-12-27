@@ -145,6 +145,7 @@ def _plant(c, u, v, px, p):
         cy = pv - 0.035 + np.sin(ang) * length * 0.5
         ru, rv = S.rotate(u, v, cx, cy, ang)
         d = S.ellipse(ru, rv, cx, cy, length / 2, 0.016)
+        c.paint(S.fill(d - 0.005, px), 0.03, (0.05, 0.08, 0.06))  # dark edge against the books
         vein = np.exp(-(((rv - cy) / 0.003) ** 2))
         lum = 0.70 + 0.15 * np.sin(k * 2.3) - 0.25 * vein
         c.paint(S.fill(d, px), lum, p.leaf)

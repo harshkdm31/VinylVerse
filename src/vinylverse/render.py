@@ -140,6 +140,33 @@ def compose(atlas: GlyphAtlas, lum: np.ndarray, color: np.ndarray, spec: FrameSp
     return cv2.add(bg, ink)
 
 
+def glow(scene_rgb: np.ndarray, lum: np.ndarray, color: np.ndarray, spec: FrameSpec,
+         strength: float = 0.85, threshold: float = 0.8, radius_px: float = 44.0) -> np.ndarray:
+    """Add bloom around the brightest cells (lamp, label, LEDs).
+
+    The glow is built from the cell fields, blurred at quarter size (cheap even
+    for wide radii) and added on top of the glyph image.
+    """
+    rows, cols = lum.shape
+    amount = np.clip((lum - threshold) / (1.0 - threshold), 0.0, 1.0) ** 2
+    src = np.clip(color * amount[..., None] * 255.0 * strength, 0, 255).astype(np.uint8)
+    qw, qh = max(1, cols * spec.cell_w // 4), max(1, rows * spec.cell_h // 4)
+    small = cv2.resize(src, (qw, qh), interpolation=cv2.INTER_LINEAR)
+    sigma = radius_px / 4.0
+    small = cv2.GaussianBlur(small, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    halo = cv2.resize(small, (scene_rgb.shape[1], scene_rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+    return cv2.add(scene_rgb, halo)
+
+
+def render_frame(lum: np.ndarray, color: np.ndarray, atlas: GlyphAtlas, spec: FrameSpec,
+                 bloom: bool = True) -> np.ndarray:
+    """Fields in, full RGB frame out: glyphs, then glow, then the frame layout."""
+    scene = compose(atlas, lum, color, spec)
+    if bloom:
+        scene = glow(scene, lum, color, spec)
+    return assemble_frame(scene, spec)
+
+
 def assemble_frame(scene_rgb: np.ndarray, spec: FrameSpec) -> np.ndarray:
     """Place the scene image at the top of a full frame; the rest is background."""
     frame = np.empty((spec.height, spec.width, 3), dtype=np.uint8)

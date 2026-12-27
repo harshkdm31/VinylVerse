@@ -61,3 +61,15 @@ def test_atlas_size_must_match(spec):
     canvas = Canvas(Grid(spec))
     with pytest.raises(ValueError):
         compose(other, canvas.lum, canvas.color, spec)
+
+
+def test_glow_only_brightens(spec, atlas):
+    from vinylverse.render import glow
+
+    canvas = Canvas(Grid(spec))
+    canvas.paint(1.0, 0.3, (0.5, 0.5, 0.5))
+    canvas.paint(np.pad(np.ones((4, 4)), ((10, spec.rows - 14), (10, spec.cols - 14))), 1.0, (1.0, 0.8, 0.3))
+    base = compose(atlas, canvas.lum, canvas.color, spec)
+    lit = glow(base, canvas.lum, canvas.color, spec)
+    assert np.all(lit >= base)
+    assert lit.astype(int).sum() > base.astype(int).sum()
