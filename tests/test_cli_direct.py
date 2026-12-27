@@ -65,3 +65,29 @@ def test_model_from_environment(folder, fake, monkeypatch):
 def test_direct_needs_an_analysed_folder(tmp_path, capsys):
     assert main(["direct", str(tmp_path), "--model", "fake:m"]) == 1
     assert "run `vinylverse analyze" in capsys.readouterr().err
+
+
+def test_clip_with_the_director(tmp_path, fake, capsys):
+    from synth import make_song, write_wav
+
+    song = write_wav(make_song(bpm=124, seed=11), tmp_path / "song.wav")
+    out = tmp_path / "out"
+    fake["replies"] = [GOOD]
+    code = main(["clip", song, "-o", str(out), "--scale", "0.2", "--director", "--model", "fake:m",
+                 "--title", "Demo", "--no-sandbox"])
+    assert code == 0, capsys.readouterr().err
+    text = capsys.readouterr().out
+    assert "directing:" in text and "scene: scene.py (snow_diorama, winter)" in text
+    for name in ("scene.py", "plan.md", "director.json", "clip.mp4"):
+        assert (out / name).exists()
+
+
+def test_clip_director_failure(tmp_path, fake, capsys):
+    from synth import make_song, write_wav
+
+    song = write_wav(make_song(bpm=124, seed=11), tmp_path / "song.wav")
+    fake["replies"] = [BAD_LANGUAGE]
+    code = main(["clip", song, "-o", str(tmp_path / "out"), "--scale", "0.2", "--director", "--model", "fake:m",
+                 "--attempts", "1", "--no-sandbox"])
+    assert code == 1
+    assert "render a bundled scene with --example" in capsys.readouterr().err

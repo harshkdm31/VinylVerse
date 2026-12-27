@@ -63,6 +63,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     from .audio.ingest import AudioError
     from .audio.timing import analyse, write_timing
     from .clock import Clock
+    from .director.direct import DirectorError
+    from .director.llm import LLMError
     from .lang.check import ScriptError
     from .panel import CodePanel
     from .render import panel_size
@@ -87,6 +89,9 @@ def _cmd_clip(args: argparse.Namespace) -> int:
 
         clock = Clock.load(timing_path)
         spec = FrameSpec() if args.scale == 1.0 else FrameSpec().scaled(args.scale)
+        if args.director:
+            print("directing:")
+            args.script = str(run_director(out, args))
         source, script_name = _script_source(args)
         scene_spec = load_scene(source, clock)
         pw, ph = panel_size(spec)
@@ -105,6 +110,10 @@ def _cmd_clip(args: argparse.Namespace) -> int:
         mux_audio(silent, segment_path, final)
     except ScriptError as exc:
         print(f"error in {script_name}:\n{exc}", file=sys.stderr)
+        return 1
+    except (DirectorError, LLMError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        print(f"see {out / 'director.json'}; or render a bundled scene with --example", file=sys.stderr)
         return 1
     except (AudioError, VideoError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -280,6 +289,9 @@ def build_parser() -> argparse.ArgumentParser:
     which = clip.add_mutually_exclusive_group()
     which.add_argument("--example", help="bundled scene script to use (see `vinylverse examples`; default classic)")
     which.add_argument("--script", help="your own scene script file")
+    which.add_argument("--director", action="store_true",
+                       help="have an LLM write the scene (see the director options below)")
+    _add_director_options(clip)
     clip.set_defaults(func=_cmd_clip)
 
     check = sub.add_parser("check", help="check a scene script and show what it does")
