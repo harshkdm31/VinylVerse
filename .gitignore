@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Renders and media: never committed (see the spec's rules).
+# The one exception is the small golden fixtures in tests/golden/.
+out/
+renders/
+*.mp4
+*.mov
+*.webm
+*.png
+*.jpg
+*.jpeg
+!tests/golden/*.png
+
+# Audio: test songs stay local
+audio/
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.ogg
+
+# Secrets
+.env
+.env.*
+*.key
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
