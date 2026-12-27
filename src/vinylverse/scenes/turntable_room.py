@@ -8,6 +8,7 @@ the surface effects, from the song's timing sheet.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -35,6 +36,7 @@ class Palette:
     leaf: RGB
     pot: RGB
     led: RGB
+    ripple: RGB
 
 
 NIGHT = Palette(
@@ -60,6 +62,7 @@ NIGHT = Palette(
     leaf=(0.42, 0.80, 0.50),
     pot=(0.86, 0.46, 0.34),
     led=(1.00, 0.25, 0.25),
+    ripple=(1.00, 0.62, 0.38),
 )
 
 # Layout, in u/v units (u: -0.5..0.5 across, v: positive down, 0 at the scene's centre).
@@ -71,26 +74,68 @@ PLINTH_HALF = (0.44, 0.355)  # plinth half-size on the desk plane
 RECORD = (-0.07, 0.0)  # record centre, relative to the plinth, on the desk plane
 RECORD_R = 0.315
 LABEL_R = 0.09
+RIPPLE_WIDTH = 0.018
 GROOVE_PERIOD = 0.038
 PIVOT = (0.345, -0.215)  # tonearm pivot, relative to the plinth, on the desk plane
 STYLUS_R, STYLUS_ANGLE = 0.255, 0.30
 LAMP = (0.385, -0.215, 0.056)  # globe centre and radius
 PLANT = (-0.405, -0.062)  # pot centre
+RPM = 100.0 / 3.0  # a 12-inch LP
 
 
-def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT) -> Canvas:
-    """Paint the room with the record turned by ``spin`` radians."""
+def spin_at(t: float, rpm: float = RPM) -> float:
+    """Record rotation in radians after t seconds at the given speed."""
+    return 2.0 * np.pi * rpm / 60.0 * t
+
+
+# Dust and wear marks fixed to the record, as (radius, angle, size). They turn
+# with it, which is what makes the rotation visible: the grooves are circles.
+_MARKS = [(0.13, 0.4, 1.0), (0.17, 2.1, 0.7), (0.21, 3.9, 1.2), (0.24, 5.2, 0.8), (0.27, 1.3, 1.0),
+          (0.15, 4.6, 0.6), (0.19, 0.9, 0.9), (0.23, 2.8, 0.7), (0.29, 4.1, 1.1), (0.26, 5.9, 0.6)]
+
+
+def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT,
+                   ripples: Sequence[tuple[float, float]] = (), lamp: float = 1.0,
+                   flash: float = 0.0) -> Canvas:
+    """Paint the room with the record turned by ``spin`` radians.
+
+    ``ripples`` are rings travelling outward across the vinyl, each given as
+    (radius on the record, strength 0..1). Beat-reactive scenes add one per beat.
+    ``lamp`` scales the lamp's brightness and light pool (1 = normal).
+    ``flash`` (0..1) lifts the whole room for a moment, as on a drop.
+    """
     u, v, px = grid.u, grid.v, grid.px
     c = Canvas(grid)
-    _wall(c, u, v, px, palette)
-    _bookshelf(c, u, v, px, palette)
-    _desk(c, u, v, px, palette)
-    _plant(c, u, v, px, palette)
-    _lamp(c, u, v, px, palette)
-    _turntable(c, u, v, px, spin, palette)
-    _lamplight(c, u, v, palette)
+    lum, color = _backdrop(grid, palette)
+    c.lum[:], c.color[:] = lum, color
+    _lamp(c, u, v, px, palette, lamp)
+    _turntable(c, u, v, px, spin, palette, ripples)
+    _lamplight(c, u, v, palette, lamp)
+    if flash > 0:
+        c.lum = np.clip(c.lum + flash * (0.35 * c.lum + 0.08), 0.0, 1.0)
     _vignette(c, u, v)
     return c
+
+
+# The wall, shelf, desk and plant never change during a clip, and the
+# bookshelf alone costs more than everything else in a frame. They are
+# painted once per frame layout and palette, then copied.
+_BACKDROPS: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+
+
+def _backdrop(grid: Grid, p: Palette) -> tuple[np.ndarray, np.ndarray]:
+    key = (grid.spec, p)
+    if key not in _BACKDROPS:
+        c = Canvas(grid)
+        u, v, px = grid.u, grid.v, grid.px
+        _wall(c, u, v, px, p)
+        _bookshelf(c, u, v, px, p)
+        _desk(c, u, v, px, p)
+        _plant(c, u, v, px, p)
+        if len(_BACKDROPS) >= 8:
+            _BACKDROPS.clear()
+        _BACKDROPS[key] = (c.lum.copy(), c.color.copy())
+    return _BACKDROPS[key]
 
 
 def _wall(c, u, v, px, p):
@@ -155,7 +200,7 @@ def _plant(c, u, v, px, p):
     c.paint(S.fill(rim, px), 0.78, p.pot)
 
 
-def _lamp(c, u, v, px, p):
+def _lamp(c, u, v, px, p, level=1.0):
     lx, ly, lr = LAMP
     base = S.ellipse(u, v, lx, -0.02, 0.042, 0.012)
     stand = S.segment(u, v, lx, -0.025, lx, ly + lr * 0.8, 0.004)
@@ -163,10 +208,10 @@ def _lamp(c, u, v, px, p):
     c.paint(S.fill(base, px), 0.62, p.metal)
     c.paint(S.fill(stand, px), 0.70, p.metal)
     core = 1.0 - S.smoothstep(0.0, lr, np.hypot(u - lx, v - ly)) * 0.25
-    c.paint(S.fill(globe, px), core, p.lamp)
+    c.paint(S.fill(globe, px), np.clip(core * (0.55 + 0.45 * level), 0, 1), p.lamp)
 
 
-def _turntable(c, u, v, px, spin, p):
+def _turntable(c, u, v, px, spin, p, ripples=()):
     cx, cy = PLINTH
     hw, hh = PLINTH_HALF
     pu, pv = S.tilt(u, v, cx, cy, SQUASH)
@@ -207,13 +252,31 @@ def _turntable(c, u, v, px, spin, p):
     c.paint(S.fill((r - RECORD_R - 0.014) * SQUASH, px), 0.62, p.metal)
 
     disc = S.fill((r - RECORD_R) * SQUASH, px)
-    grooves = (0.5 + 0.5 * np.cos(2 * np.pi * r / GROOVE_PERIOD)) ** 2
+    # Ripples push the grooves outward like a wave through liquid, and light them up.
+    wave = np.zeros_like(r)
+    for radius, strength in ripples:
+        wave += strength * np.exp(-(((r - radius) / RIPPLE_WIDTH) ** 2))
+    wave = np.clip(wave, 0.0, 1.5)
+    on_vinyl = S.smoothstep(LABEL_R, LABEL_R + 0.02, r)
+    wave *= on_vinyl
+    grooves = (0.5 + 0.5 * np.cos(2 * np.pi * (r - 0.012 * wave) / GROOVE_PERIOD)) ** 2
+    # Pressing variations: groove brightness drifts slowly around the disc and turns with it.
+    grooves *= 0.82 + 0.18 * np.cos(2.0 * (ang - spin) + 3.0 * np.sin(r * 9.0))
     light = -2.25  # direction of the light streak across the vinyl
     sheen = _streak(ang, light, 0.28) + _streak(ang, light + np.pi, 0.28)
     sheen *= S.smoothstep(LABEL_R, LABEL_R + 0.05, r)
     lum = 0.04 + 0.36 * grooves + 0.95 * sheen * (0.35 + 0.65 * grooves)
+    lum = lum + 0.55 * wave * (0.4 + 0.6 * grooves)
     color = S.mix(p.record, p.record_sheen, np.clip(sheen, 0, 1))
-    c.paint(disc, lum, color)
+    color = S.mix(color, p.ripple, np.clip(wave, 0, 1))
+    c.paint(disc, np.clip(lum, 0, 1), color)
+    marks = np.zeros_like(r)
+    for mr, ma, size in _MARKS:
+        a = ma + spin
+        du = pu - (rx + mr * np.cos(a))
+        dv = pv - (ry + mr * np.sin(a))
+        marks += np.exp(-(du * du + dv * dv) / (0.0055 * size) ** 2)
+    c.paint(disc * np.clip(marks, 0, 1) * 0.8, 0.75, p.record_sheen)
     edge = np.exp(-(((r - RECORD_R + 0.004) / 0.004) ** 2))
     c.paint(edge * 0.9, 0.80, p.record_sheen)
 
@@ -267,10 +330,10 @@ def _streak(ang, centre, width):
     return np.exp(-((d / width) ** 2)).astype(np.float32)
 
 
-def _lamplight(c, u, v, p):
+def _lamplight(c, u, v, p, level=1.0):
     lx, ly, _ = LAMP
     d2 = (u - lx) ** 2 + ((v - ly) * 1.3) ** 2
-    c.add_light(0.30 * np.exp(-d2 / 0.05), p.lamp)
+    c.add_light(0.30 * level * np.exp(-d2 / 0.05), p.lamp)
 
 
 def _vignette(c, u, v):

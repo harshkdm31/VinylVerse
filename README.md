@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** M0 (glyph renderer) is done, and the audio half of M1 is in: songs are analysed into a timing sheet. The beat-reactive clip comes next.
+> **Status:** M1 is done: a song goes in and a beat-reactive vinyl clip comes out as MP4. Next is M2, the template library, scene language and code panel.
 
 ## How it works
 
@@ -12,7 +12,7 @@ Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-syn
 4. The plan becomes a short scene script built from hand-made building blocks.
 5. Every frame is drawn as text characters and encoded to MP4.
 
-Today steps 1, 2 and the renderer in step 5 exist; the rest is planned.
+Today steps 1, 2 and 5 exist, with one hand-built beat-reactive scene in place of steps 3 and 4.
 
 ## Setup
 
@@ -25,6 +25,18 @@ pip install -e ".[dev]"
 Requires Python 3.10+, ffmpeg on your PATH, and the Cairo library (`libcairo2` on Debian/Ubuntu, `cairo` on Homebrew). Glyphs use the DejaVu Sans Mono font, which most Linux systems ship; install it if your system lacks it.
 
 ## Usage
+
+Turn a song into a clip:
+
+```bash
+vinylverse clip song.mp3 -o out/              # out/clip.mp4, out/clip_silent.mp4, timing.json, segment.wav
+vinylverse clip song.mp3 -o out/ --scale 0.5  # half-size preview, about 4x faster
+vinylverse clip song.mp3 -o out/ --reuse      # re-render without re-analysing
+```
+
+The record turns at 33 1/3 RPM, every beat sends a ripple from the label to the rim (stronger on downbeats and loud passages, strongest on the drop), the lamp pulses with the beat, and the room flashes on the drop. `clip.mp4` has the segment's audio; `clip_silent.mp4` is the same video without it, for adding the song from a platform's licensed library when posting.
+
+A full-size frame takes about 55 ms on 2 CPU cores, so a 23 s clip (697 frames at 30 fps) renders in about 40 s, plus a few seconds of analysis.
 
 Render one frame of the turntable room:
 
@@ -67,6 +79,20 @@ How the segment is picked: candidate windows of whole bars (4-bar phrases prefer
 
 Known limits: like any beat tracker, fast songs (over ~150 BPM) can be tracked at half tempo, which `--tempo-scale 2` fixes. Very short sections (4 bars) between two big changes can merge into a neighbour.
 
+## Writing a beat-reactive scene
+
+A scene is a function `(grid, clock, t) -> Canvas`. The `Clock` answers musical questions about time `t`, so scenes never hard-code timestamps:
+
+```python
+clock.pulse(t)          # 1.0 on a beat, decaying after it
+clock.beat_phase(t)     # 0..1 through the current beat
+clock.energy_at(t)      # loudness 0..1; clock.band_at("low", t) for the bass
+clock.since_drop(t)     # seconds since the drop, or None before it
+clock.section_at(t)     # the current section: label, start, end, energy
+```
+
+`scenes/beat_vinyl.py` is the worked example.
+
 ## How the renderer works
 
 A scene is two fields sampled once per character cell (5x8 pixels by default):
@@ -82,6 +108,9 @@ src/vinylverse/
   render.py              frame layout, cell grid, canvas, compositor, glow
   shapes.py              signed distance functions and masks
   scenes/turntable_room.py  the base set piece: room, desk, turntable
+  scenes/beat_vinyl.py   the turntable room driven by a timing sheet: spin, ripples, lamp, flash
+  clock.py               scene-side view of timing.json: beat phase, pulse, energy, drop
+  video.py               frame loop, ffmpeg encoding, audio muxing
   audio/ingest.py        decode, validate and normalise uploads (ffmpeg)
   audio/beats.py         tempo, beats, downbeats
   audio/energy.py        loudness and band curves per video frame
@@ -116,7 +145,7 @@ Contribution rules:
 | Milestone | What it adds |
 | --- | --- |
 | M0 | Glyph renderer and the turntable room still (done) |
-| M1 | Audio analysis (done) and a beat-reactive vinyl clip from an MP3 |
+| M1 | Audio analysis and a beat-reactive vinyl clip from an MP3 (done) |
 | M2 | Template library, scene language and the code panel |
 | M3 | LLM director with sandboxed scene scripts |
 | M4 | Web app with a job queue |

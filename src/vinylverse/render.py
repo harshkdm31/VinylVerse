@@ -167,10 +167,17 @@ def render_frame(lum: np.ndarray, color: np.ndarray, atlas: GlyphAtlas, spec: Fr
     return assemble_frame(scene, spec)
 
 
+_BLANK: dict[FrameSpec, np.ndarray] = {}
+
+
 def assemble_frame(scene_rgb: np.ndarray, spec: FrameSpec) -> np.ndarray:
     """Place the scene image at the top of a full frame; the rest is background."""
-    frame = np.empty((spec.height, spec.width, 3), dtype=np.uint8)
-    frame[:] = spec.background
+    if spec not in _BLANK:
+        blank = np.empty((spec.height, spec.width, 3), dtype=np.uint8)
+        blank[:] = spec.background
+        _BLANK.clear()
+        _BLANK[spec] = blank
+    frame = _BLANK[spec].copy()
     h, w = scene_rgb.shape[:2]
     frame[:h, :w] = scene_rgb
     return frame

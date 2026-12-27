@@ -26,16 +26,16 @@ def test_scene_is_deterministic(grid):
     assert np.array_equal(a.lum, b.lum) and np.array_equal(a.color, b.color)
 
 
-def test_spin_moves_only_the_label(grid):
+def test_spin_only_changes_the_record(grid):
     a, b = turntable_room(grid, spin=0.0), turntable_room(grid, spin=1.0)
     changed = np.abs(a.lum - b.lum) > 1e-4
     assert changed.any()
-    # Every changed cell lies on the record label.
+    # Every changed cell lies on the record.
     cx, cy = room_module.PLINTH
     rx, ry = room_module.RECORD
     pu, pv = grid.u - cx, (grid.v - cy) / room_module.SQUASH
     r = np.hypot(pu - rx, pv - ry)
-    assert np.all(r[changed] < room_module.LABEL_R + 0.02)
+    assert np.all(r[changed] < room_module.RECORD_R + 0.01)
 
 
 def test_label_is_the_warmest_part_of_the_record(grid):
@@ -48,3 +48,30 @@ def test_label_is_the_warmest_part_of_the_record(grid):
     vinyl = (r > room_module.LABEL_R * 1.5) & (r < room_module.RECORD_R * 0.9)
     warm = c.color[..., 0] - c.color[..., 2]
     assert warm[label].mean() > warm[vinyl].mean() + 0.3
+
+
+def test_spin_at_33_rpm():
+    from vinylverse.scenes.turntable_room import spin_at
+
+    assert spin_at(0.0) == 0.0
+    assert spin_at(1.8) == pytest.approx(2 * np.pi, rel=1e-6)  # one turn every 1.8 s
+
+
+def test_rotation_is_visible_beyond_the_label(grid):
+    a, b = turntable_room(grid, spin=0.0), turntable_room(grid, spin=0.6)
+    cx, cy = room_module.PLINTH
+    rx, ry = room_module.RECORD
+    pu, pv = grid.u - cx, (grid.v - cy) / room_module.SQUASH
+    r = np.hypot(pu - rx, pv - ry)
+    vinyl = (r > room_module.LABEL_R * 1.5) & (r < room_module.RECORD_R * 0.95)
+    assert (np.abs(a.lum - b.lum)[vinyl] > 0.02).mean() > 0.2
+
+
+def test_cached_backdrop_matches_a_fresh_paint(grid):
+    room_module._BACKDROPS.clear()
+    fresh = turntable_room(grid, spin=0.3)
+    cached = turntable_room(grid, spin=0.3)
+    assert np.array_equal(fresh.lum, cached.lum) and np.array_equal(fresh.color, cached.color)
+    # Painting on a frame must not leak into the cache.
+    cached.lum[:] = 0
+    assert np.array_equal(turntable_room(grid, spin=0.3).lum, fresh.lum)

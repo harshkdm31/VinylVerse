@@ -14,3 +14,23 @@ def test_scene_only_crops_the_panel():
     full = render_still(scale=0.25)
     scene = render_still(scale=0.25, scene_only=True)
     assert scene.shape[0] < full.shape[0] and scene.shape[1] == full.shape[1]
+
+
+def test_clip_command(tmp_path):
+    import json
+    import subprocess
+
+    from synth import make_song, write_wav
+
+    song = write_wav(make_song(bpm=124, seed=11), tmp_path / "song.wav")
+    out = tmp_path / "out"
+    assert main(["clip", song, "-o", str(out), "--scale", "0.25"]) == 0
+    for name in ("timing.json", "segment.wav", "clip.mp4", "clip_silent.mp4"):
+        assert (out / name).stat().st_size > 0
+    timing = json.loads((out / "timing.json").read_text())
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                            str(out / "clip.mp4")], capture_output=True, text=True, check=True)
+    assert abs(float(probe.stdout) - timing["segment"]["duration"]) < 0.15
+
+    # Re-rendering can skip the analysis.
+    assert main(["clip", song, "-o", str(out), "--scale", "0.25", "--reuse"]) == 0
