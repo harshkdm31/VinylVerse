@@ -76,6 +76,18 @@ PIVOT = (0.345, -0.215)  # tonearm pivot, relative to the plinth, on the desk pl
 STYLUS_R, STYLUS_ANGLE = 0.255, 0.30
 LAMP = (0.385, -0.215, 0.056)  # globe centre and radius
 PLANT = (-0.405, -0.062)  # pot centre
+RPM = 100.0 / 3.0  # a 12-inch LP
+
+
+def spin_at(t: float, rpm: float = RPM) -> float:
+    """Record rotation in radians after t seconds at the given speed."""
+    return 2.0 * np.pi * rpm / 60.0 * t
+
+
+# Dust and wear marks fixed to the record, as (radius, angle, size). They turn
+# with it, which is what makes the rotation visible: the grooves are circles.
+_MARKS = [(0.13, 0.4, 1.0), (0.17, 2.1, 0.7), (0.21, 3.9, 1.2), (0.24, 5.2, 0.8), (0.27, 1.3, 1.0),
+          (0.15, 4.6, 0.6), (0.19, 0.9, 0.9), (0.23, 2.8, 0.7), (0.29, 4.1, 1.1), (0.26, 5.9, 0.6)]
 
 
 def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT) -> Canvas:
@@ -208,12 +220,21 @@ def _turntable(c, u, v, px, spin, p):
 
     disc = S.fill((r - RECORD_R) * SQUASH, px)
     grooves = (0.5 + 0.5 * np.cos(2 * np.pi * r / GROOVE_PERIOD)) ** 2
+    # Pressing variations: groove brightness drifts slowly around the disc and turns with it.
+    grooves *= 0.82 + 0.18 * np.cos(2.0 * (ang - spin) + 3.0 * np.sin(r * 9.0))
     light = -2.25  # direction of the light streak across the vinyl
     sheen = _streak(ang, light, 0.28) + _streak(ang, light + np.pi, 0.28)
     sheen *= S.smoothstep(LABEL_R, LABEL_R + 0.05, r)
     lum = 0.04 + 0.36 * grooves + 0.95 * sheen * (0.35 + 0.65 * grooves)
     color = S.mix(p.record, p.record_sheen, np.clip(sheen, 0, 1))
     c.paint(disc, lum, color)
+    marks = np.zeros_like(r)
+    for mr, ma, size in _MARKS:
+        a = ma + spin
+        du = pu - (rx + mr * np.cos(a))
+        dv = pv - (ry + mr * np.sin(a))
+        marks += np.exp(-(du * du + dv * dv) / (0.0055 * size) ** 2)
+    c.paint(disc * np.clip(marks, 0, 1) * 0.8, 0.75, p.record_sheen)
     edge = np.exp(-(((r - RECORD_R + 0.004) / 0.004) ** 2))
     c.paint(edge * 0.9, 0.80, p.record_sheen)
 
