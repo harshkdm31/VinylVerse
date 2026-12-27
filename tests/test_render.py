@@ -73,3 +73,15 @@ def test_glow_only_brightens(spec, atlas):
     lit = glow(base, canvas.lum, canvas.color, spec)
     assert np.all(lit >= base)
     assert lit.astype(int).sum() > base.astype(int).sum()
+
+
+def test_panel_fills_the_area_under_the_scene(spec, atlas):
+    from vinylverse.render import panel_size
+
+    canvas = Canvas(Grid(spec))
+    pw, ph = panel_size(spec)
+    panel = np.full((ph, pw, 3), 200, np.uint8)
+    frame = assemble_frame(compose(atlas, canvas.lum, canvas.color, spec), spec, panel)
+    assert np.all(frame[spec.scene_height:] == 200)
+    with pytest.raises(ValueError, match="panel must be"):
+        assemble_frame(compose(atlas, canvas.lum, canvas.color, spec), spec, panel[:-1])

@@ -63,7 +63,10 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     from .audio.ingest import AudioError
     from .audio.timing import analyse, write_timing
     from .clock import Clock
-    from .scenes import beat_vinyl
+    from .panel import CodePanel
+    from .render import panel_size
+    from .scenes import example, load_scene, scripted
+    from .scenes.palettes import palette
     from .video import VideoError, mux_audio, render_clip
 
     out = Path(args.out)
@@ -83,6 +86,9 @@ def _cmd_clip(args: argparse.Namespace) -> int:
 
         clock = Clock.load(timing_path)
         spec = FrameSpec() if args.scale == 1.0 else FrameSpec().scaled(args.scale)
+        scene_spec = load_scene(example("classic"), clock)
+        pw, ph = panel_size(spec)
+        code = CodePanel(scene_spec, clock, pw, ph, accent=palette(scene_spec.palette).ripple)
         silent, final = out / "clip_silent.mp4", out / "clip.mp4"
         step = max(1, clock.n_frames // 10)
 
@@ -91,7 +97,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
                 print(f"  frame {i}/{n}", flush=True)
 
         print(f"rendering {clock.n_frames} frames at {spec.width}x{spec.height}, {clock.fps:g} fps")
-        stats = render_clip(clock, beat_vinyl, silent, spec, progress=progress)
+        stats = render_clip(clock, scripted(scene_spec), silent, spec, progress=progress,
+                            panel=None if args.no_panel else code.render)
         mux_audio(silent, segment_path, final)
     except (AudioError, VideoError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -132,6 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     clip.add_argument("--scale", type=float, default=1.0, help="frame scale, e.g. 0.5 for a quick preview")
     clip.add_argument("--reuse", action="store_true",
                       help="reuse timing.json and segment.wav already in the output folder")
+    clip.add_argument("--no-panel", action="store_true", help="leave the area under the scene empty")
     clip.set_defaults(func=_cmd_clip)
     return parser
 
