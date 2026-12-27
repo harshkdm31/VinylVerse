@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** milestone M0 (glyph renderer) is done: the turntable room renders as a still. Beat-reactive clips come next (M1).
+> **Status:** M0 (glyph renderer) is done, and the audio half of M1 is in: songs are analysed into a timing sheet. The beat-reactive clip comes next.
 
 ## How it works
 
@@ -12,7 +12,7 @@ Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-syn
 4. The plan becomes a short scene script built from hand-made building blocks.
 5. Every frame is drawn as text characters and encoded to MP4.
 
-Steps 1–5 are the plan; today the renderer (step 5) and the first set piece exist.
+Today steps 1, 2 and the renderer in step 5 exist; the rest is planned.
 
 ## Setup
 
@@ -22,7 +22,7 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Requires Python 3.10+ and the Cairo library (`libcairo2` on Debian/Ubuntu, `cairo` on Homebrew). Glyphs use the DejaVu Sans Mono font, which most Linux systems ship; install it if your system lacks it.
+Requires Python 3.10+, ffmpeg on your PATH, and the Cairo library (`libcairo2` on Debian/Ubuntu, `cairo` on Homebrew). Glyphs use the DejaVu Sans Mono font, which most Linux systems ship; install it if your system lacks it.
 
 ## Usage
 
@@ -37,6 +37,35 @@ vinylverse still --no-glow               # skip the bloom pass
 ```
 
 A full frame renders in about 0.3 s on a 2-core CPU.
+
+Analyse a song and pick its best segment:
+
+```bash
+vinylverse analyze song.mp3 -o out/             # writes out/timing.json and out/segment.wav
+vinylverse analyze song.mp3 --start 42 --end 64 # your own window, snapped to bar lines
+vinylverse analyze song.mp3 --tempo-scale 2     # fix a song tracked at half tempo
+```
+
+Songs up to 10 minutes in any format ffmpeg reads. A 3-minute song takes a few seconds.
+
+## The timing sheet
+
+`timing.json` is what scenes are timed against. Every time is in seconds from the start of the segment, so a scene's t = 0 is the clip's first frame.
+
+| Field | What it holds |
+| --- | --- |
+| `segment` | `start`, `end`, `duration` in the full song, and why it was picked |
+| `bpm` | Tempo |
+| `beats`, `downbeats` | Beat times, and the subset that starts each bar |
+| `drop` | First drop inside the segment, or `null` |
+| `sections` | `label` (same letter = sounds alike), `start`, `end`, `energy` |
+| `fps`, `energy` | Loudness 0–1, one value per video frame |
+| `bands` | `low`, `mid`, `high` band energy 0–1 per frame (a stand-in for stems) |
+| `lyrics` | Empty for now; filled by the lyrics stage in M3 |
+
+How the segment is picked: candidate windows of whole bars (4-bar phrases preferred, close to 20 s) score higher when they are loud, hold a drop 2–6 bars after the start, and start on a repeated section.
+
+Known limits: like any beat tracker, fast songs (over ~150 BPM) can be tracked at half tempo, which `--tempo-scale 2` fixes. Very short sections (4 bars) between two big changes can merge into a neighbour.
 
 ## How the renderer works
 
@@ -53,8 +82,15 @@ src/vinylverse/
   render.py              frame layout, cell grid, canvas, compositor, glow
   shapes.py              signed distance functions and masks
   scenes/turntable_room.py  the base set piece: room, desk, turntable
+  audio/ingest.py        decode, validate and normalise uploads (ffmpeg)
+  audio/beats.py         tempo, beats, downbeats
+  audio/energy.py        loudness and band curves per video frame
+  audio/structure.py     sections, repeats, drops
+  audio/segment.py       pick or snap the 15-30 s window
+  audio/timing.py        build and write timing.json
   cli.py                 the `vinylverse` command
 tests/
+  synth.py               generates test songs with known beats, sections and drops
   golden/                small reference renders (the only images in the repo)
 ```
 
@@ -64,6 +100,8 @@ tests/
 pytest                                            # run all tests
 VINYLVERSE_UPDATE_GOLDEN=1 pytest tests/test_golden.py   # after an intended visual change
 ```
+
+Audio tests never use real songs: `tests/synth.py` generates drums, bass and chords with exact beat, section and drop times, which serve as the ground truth.
 
 The golden test fails on any visual change. If the change is intended, regenerate the fixture and include the new image in the PR so it gets reviewed.
 
@@ -78,7 +116,7 @@ Contribution rules:
 | Milestone | What it adds |
 | --- | --- |
 | M0 | Glyph renderer and the turntable room still (done) |
-| M1 | Audio analysis and a beat-reactive vinyl clip from an MP3 |
+| M1 | Audio analysis (done) and a beat-reactive vinyl clip from an MP3 |
 | M2 | Template library, scene language and the code panel |
 | M3 | LLM director with sandboxed scene scripts |
 | M4 | Web app with a job queue |

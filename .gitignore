@@ -21,7 +21,7 @@ renders/
 !tests/golden/*.png
 
 # Audio: test songs stay local
-audio/
+/audio/
 *.mp3
 *.wav
 *.m4a
