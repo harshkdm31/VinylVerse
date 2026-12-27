@@ -59,3 +59,16 @@ def test_writer_rejects_wrong_frames(tmp_path):
 def test_writer_needs_even_sizes(tmp_path):
     with pytest.raises(VideoError):
         VideoWriter(tmp_path / "x.mp4", 63, 64, 10)
+
+
+def test_clip_with_code_panel(tmp_path):
+    from vinylverse.panel import CodePanel
+    from vinylverse.render import panel_size
+    from vinylverse.scenes import example, load_scene, scripted
+
+    clock = Clock.from_dict(SHEET)
+    spec = FrameSpec().scaled(0.25)
+    scene_spec = load_scene(example("classic"), clock)
+    code = CodePanel(scene_spec, clock, *panel_size(spec))
+    stats = render_clip(clock, scripted(scene_spec), tmp_path / "p.mp4", spec, panel=code.render)
+    assert stats.frames == clock.n_frames

@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** M1 is done: a song goes in and a beat-reactive vinyl clip comes out as MP4. Next is M2, the template library, scene language and code panel.
+> **Status:** M2 is done: scenes are written in a small scene language, three set pieces exist (snow diorama, liquid groove, bloom), and the script types itself into a code panel under the scene. Next is M3: an LLM writes the scripts.
 
 ## How it works
 
@@ -12,7 +12,7 @@ Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-syn
 4. The plan becomes a short scene script built from hand-made building blocks.
 5. Every frame is drawn as text characters and encoded to MP4.
 
-Today steps 1, 2 and 5 exist, with one hand-built beat-reactive scene in place of steps 3 and 4.
+Today steps 1, 2, 4 and 5 exist: you pick or write the scene script yourself. Step 3, the LLM, comes in M3.
 
 ## Setup
 
@@ -29,14 +29,48 @@ Requires Python 3.10+, ffmpeg on your PATH, and the Cairo library (`libcairo2` o
 Turn a song into a clip:
 
 ```bash
-vinylverse clip song.mp3 -o out/              # out/clip.mp4, out/clip_silent.mp4, timing.json, segment.wav
-vinylverse clip song.mp3 -o out/ --scale 0.5  # half-size preview, about 4x faster
-vinylverse clip song.mp3 -o out/ --reuse      # re-render without re-analysing
+vinylverse clip song.mp3 -o out/                        # out/clip.mp4, out/clip_silent.mp4, timing.json, segment.wav
+vinylverse clip song.mp3 -o out/ --example last_snow    # pick a bundled scene
+vinylverse clip song.mp3 -o out/ --script my_scene.py   # or write your own
+vinylverse clip song.mp3 -o out/ --scale 0.5            # half-size preview, about 4x faster
+vinylverse clip song.mp3 -o out/ --reuse                # re-render without re-analysing
 ```
 
-The record turns at 33 1/3 RPM, every beat sends a ripple from the label to the rim (stronger on downbeats and loud passages, strongest on the drop), the lamp pulses with the beat, and the room flashes on the drop. `clip.mp4` has the segment's audio; `clip_silent.mp4` is the same video without it, for adding the song from a platform's licensed library when posting.
+Work with scene scripts:
 
-A full-size frame takes about 55 ms on 2 CPU cores, so a 23 s clip (697 frames at 30 fps) renders in about 40 s, plus a few seconds of analysis.
+```bash
+vinylverse examples                                     # list the bundled scenes
+vinylverse check my_scene.py                            # check a script and see what each line does
+vinylverse check my_scene.py --timing out/timing.json   # ...with this song's real times
+```
+
+The bottom third of every frame is the code panel: the scene script types itself in, each line lighting up when its moment comes, with the tempo, bar and beat in the status bar. `clip.mp4` has the segment's audio; `clip_silent.mp4` is the same video without it, for adding the song from a platform's licensed library when posting.
+
+A full-size frame takes about 50 ms on 2 CPU cores, so a 23 s clip (697 frames at 30 fps) renders in about 35 s, plus a few seconds of analysis.
+
+## Scenes
+
+| Example | Template | What happens |
+| --- | --- | --- |
+| `classic` | `turntable_room` | The record turns and ripples on every beat; the room flashes on the drop |
+| `last_snow` | `snow_diorama` | Snow settles on the record among small trees, a lamp post lights, a figure appears on the drop, then it melts |
+| `let_it_ripple` | `liquid_groove` | A chrome ball drops onto the record on the drop, the vinyl ripples like liquid, a glowing streak runs down the groove |
+| `bloom` | `bloom` | A rose grows from the spindle and opens on the drop, then drops a petal every beat |
+
+A scene script is a short list of calls:
+
+```python
+"""Last snow on the record."""
+
+template("snow_diorama")
+spin()
+snow_cover(start=0, full=drop - beats(2))
+lamp_post(on=drop - beats(1))
+figure(appear=drop, pose="lying")
+melt(start=end - bars(2))
+```
+
+It looks like Python but never runs as Python: it is parsed, checked against a whitelist, and walked by VinylVerse's own interpreter, so a script can only do what its building blocks allow. The full list of blocks, times and rules is in [docs/scene-language.md](docs/scene-language.md), generated from the code.
 
 Render one frame of the turntable room:
 
@@ -79,9 +113,11 @@ How the segment is picked: candidate windows of whole bars (4-bar phrases prefer
 
 Known limits: like any beat tracker, fast songs (over ~150 BPM) can be tracked at half tempo, which `--tempo-scale 2` fixes. Very short sections (4 bars) between two big changes can merge into a neighbour.
 
-## Writing a beat-reactive scene
+## Writing a new building block
 
-A scene is a function `(grid, clock, t) -> Canvas`. The `Clock` answers musical questions about time `t`, so scenes never hard-code timestamps:
+Blocks are listed in `lang/catalog.py` (name, parameters, ranges, docs) and drawn by a function registered with `@set_piece("name", "record" | "room")` in `scenes/`. A record piece gets a `RecordView` with coordinates that turn with the record; a room piece draws over the whole room. After adding one, regenerate the docs with `python -m vinylverse.lang.reference > docs/scene-language.md`; a test fails until you do.
+
+Inside a drawing function, time comes from the `Clock`, which answers musical questions about time `t`, so nothing hard-codes timestamps:
 
 ```python
 clock.pulse(t)          # 1.0 on a beat, decaying after it
@@ -90,8 +126,6 @@ clock.energy_at(t)      # loudness 0..1; clock.band_at("low", t) for the bass
 clock.since_drop(t)     # seconds since the drop, or None before it
 clock.section_at(t)     # the current section: label, start, end, energy
 ```
-
-`scenes/beat_vinyl.py` is the worked example.
 
 ## How the renderer works
 
@@ -107,8 +141,13 @@ src/vinylverse/
   glyphs.py              glyph atlas: character tiles sorted by ink coverage
   render.py              frame layout, cell grid, canvas, compositor, glow
   shapes.py              signed distance functions and masks
-  scenes/turntable_room.py  the base set piece: room, desk, turntable
-  scenes/beat_vinyl.py   the turntable room driven by a timing sheet: spin, ripples, lamp, flash
+  scenes/turntable_room.py  the base set piece: room, desk, turntable, with layer hooks
+  scenes/scripted.py     renders a SceneSpec: core blocks and the set-piece registry
+  scenes/snow.py, liquid.py, bloom.py  the three set pieces
+  scenes/palettes.py     night, winter, dusk, neon
+  lang/                  scene language: catalog, checker, interpreter, generated reference
+  examples/              bundled scene scripts
+  panel.py               the code panel under the scene
   clock.py               scene-side view of timing.json: beat phase, pulse, energy, drop
   video.py               frame loop, ffmpeg encoding, audio muxing
   audio/ingest.py        decode, validate and normalise uploads (ffmpeg)
@@ -146,7 +185,7 @@ Contribution rules:
 | --- | --- |
 | M0 | Glyph renderer and the turntable room still (done) |
 | M1 | Audio analysis and a beat-reactive vinyl clip from an MP3 (done) |
-| M2 | Template library, scene language and the code panel |
+| M2 | Template library, scene language and the code panel (done) |
 | M3 | LLM director with sandboxed scene scripts |
 | M4 | Web app with a job queue |
 | M5 | Trending song and segment suggestions |

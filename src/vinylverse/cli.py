@@ -63,7 +63,11 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     from .audio.ingest import AudioError
     from .audio.timing import analyse, write_timing
     from .clock import Clock
-    from .scenes import beat_vinyl
+    from .lang.check import ScriptError
+    from .panel import CodePanel
+    from .render import panel_size
+    from .scenes import example, load_scene, scripted
+    from .scenes.palettes import palette
     from .video import VideoError, mux_audio, render_clip
 
     out = Path(args.out)
@@ -83,6 +87,11 @@ def _cmd_clip(args: argparse.Namespace) -> int:
 
         clock = Clock.load(timing_path)
         spec = FrameSpec() if args.scale == 1.0 else FrameSpec().scaled(args.scale)
+        source, script_name = _script_source(args)
+        scene_spec = load_scene(source, clock)
+        pw, ph = panel_size(spec)
+        code = CodePanel(scene_spec, clock, pw, ph, accent=palette(scene_spec.palette).ripple, name=script_name)
+        print(f"scene: {script_name} ({scene_spec.template}, {scene_spec.palette})")
         silent, final = out / "clip_silent.mp4", out / "clip.mp4"
         step = max(1, clock.n_frames // 10)
 
@@ -91,13 +100,76 @@ def _cmd_clip(args: argparse.Namespace) -> int:
                 print(f"  frame {i}/{n}", flush=True)
 
         print(f"rendering {clock.n_frames} frames at {spec.width}x{spec.height}, {clock.fps:g} fps")
-        stats = render_clip(clock, beat_vinyl, silent, spec, progress=progress)
+        stats = render_clip(clock, scripted(scene_spec), silent, spec, progress=progress,
+                            panel=None if args.no_panel else code.render)
         mux_audio(silent, segment_path, final)
-    except (AudioError, VideoError, ValueError) as exc:
+    except ScriptError as exc:
+        print(f"error in {script_name}:\n{exc}", file=sys.stderr)
+        return 1
+    except (AudioError, VideoError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"rendered in {stats.seconds:.1f} s ({stats.ms_per_frame:.0f} ms per frame)")
     print(f"wrote {final} and {silent}")
+    return 0
+
+
+def _script_source(args: argparse.Namespace) -> tuple[str, str]:
+    """The scene script to render and the file name shown in the code panel."""
+    from .scenes import example
+
+    if getattr(args, "script", None):
+        path = Path(args.script)
+        return path.read_text(), path.name
+    name = getattr(args, "example", None) or "classic"
+    return example(name), f"{name}.py"
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    from .clock import Clock
+    from .lang.check import ScriptError
+    from .lang.run import build_spec
+
+    path = Path(args.script)
+    try:
+        source = path.read_text()
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    clock = Clock.load(args.timing) if args.timing else _sample_clock()
+    try:
+        spec = build_spec(source, clock)
+    except ScriptError as exc:
+        print(f"{path.name}: {len(exc.problems)} problem(s)\n{exc}", file=sys.stderr)
+        return 1
+    print(f"{path.name}: ok - {spec.template} ({spec.palette}), {len(spec.effects)} effects"
+          + (f', "{spec.title}"' if spec.title else ""))
+    for e in spec.effects:
+        params = ", ".join(f"{k}={v:.2f}" if isinstance(v, float) else f"{k}={v}" for k, v in e.params.items())
+        print(f"  line {e.line:>3}  {e.name}({params})")
+    return 0
+
+
+def _sample_clock():
+    """A plain 20 s, 120 BPM clip with a drop at 8 s, for checking scripts without a song."""
+    from .clock import Clock
+
+    beats = [i * 0.5 for i in range(40)]
+    return Clock.from_dict({
+        "segment": {"start": 0, "end": 20, "duration": 20.0, "reason": "sample"},
+        "bpm": 120.0, "beats": beats, "downbeats": beats[::4], "drop": 8.0,
+        "sections": [{"label": "A", "start": 0, "end": 8, "energy": 0.4},
+                     {"label": "B", "start": 8, "end": 20, "energy": 0.9}],
+        "fps": 30, "energy": [0.5] * 600, "bands": {},
+    })
+
+
+def _cmd_examples(args: argparse.Namespace) -> int:
+    from .scenes.scripted import EXAMPLES
+
+    for path in sorted(EXAMPLES.glob("*.py")):
+        first = path.read_text().strip().splitlines()[0].strip('"\' ')
+        print(f"{path.stem:<16} {first}")
     return 0
 
 
@@ -132,7 +204,19 @@ def build_parser() -> argparse.ArgumentParser:
     clip.add_argument("--scale", type=float, default=1.0, help="frame scale, e.g. 0.5 for a quick preview")
     clip.add_argument("--reuse", action="store_true",
                       help="reuse timing.json and segment.wav already in the output folder")
+    clip.add_argument("--no-panel", action="store_true", help="leave the area under the scene empty")
+    which = clip.add_mutually_exclusive_group()
+    which.add_argument("--example", help="bundled scene script to use (see `vinylverse examples`; default classic)")
+    which.add_argument("--script", help="your own scene script file")
     clip.set_defaults(func=_cmd_clip)
+
+    check = sub.add_parser("check", help="check a scene script and show what it does")
+    check.add_argument("script", help="scene script file")
+    check.add_argument("--timing", help="timing.json to resolve times against (default: a sample 20 s clip)")
+    check.set_defaults(func=_cmd_check)
+
+    examples = sub.add_parser("examples", help="list the bundled scene scripts")
+    examples.set_defaults(func=_cmd_examples)
     return parser
 
 

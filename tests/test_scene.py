@@ -75,3 +75,26 @@ def test_cached_backdrop_matches_a_fresh_paint(grid):
     # Painting on a frame must not leak into the cache.
     cached.lum[:] = 0
     assert np.array_equal(turntable_room(grid, spin=0.3).lum, fresh.lum)
+
+
+def test_layers_are_called_with_the_record_view(grid):
+    seen = {}
+
+    def on_record(c, view):
+        seen["record"] = view
+        x, y = view.at(0.2, 0.0)
+        assert -0.5 < x < 0.5
+
+    def in_room(c, g):
+        seen["room"] = g
+
+    turntable_room(grid, spin=0.5, on_record=[on_record], in_room=[in_room])
+    assert seen["record"].spin == 0.5 and seen["room"] is grid
+
+
+def test_points_on_the_record_turn_with_it(grid):
+    views = []
+    turntable_room(grid, spin=0.0, on_record=[lambda c, v: views.append(v)])
+    turntable_room(grid, spin=np.pi, on_record=[lambda c, v: views.append(v)])
+    a, b = views[0].at(0.2, 0.0), views[1].at(0.2, 0.0)
+    assert a[0] > b[0]  # half a turn moves the spot from the right side to the left

@@ -86,8 +86,12 @@ class VideoWriter:
 
 
 def render_clip(clock: Clock, scene: Scene, out: str | Path, spec: FrameSpec | None = None,
-                progress: Callable[[int, int], None] | None = None) -> RenderStats:
-    """Render every frame of the clip with ``scene`` and encode a silent MP4."""
+                progress: Callable[[int, int], None] | None = None,
+                panel: Callable[[float], np.ndarray] | None = None) -> RenderStats:
+    """Render every frame of the clip with ``scene`` and encode a silent MP4.
+
+    ``panel`` renders the area under the scene for time t (see CodePanel.render).
+    """
     spec = spec or FrameSpec()
     atlas = GlyphAtlas.build(spec.cell_w, spec.cell_h)
     grid = Grid(spec)
@@ -95,8 +99,9 @@ def render_clip(clock: Clock, scene: Scene, out: str | Path, spec: FrameSpec | N
     start = time.perf_counter()
     with VideoWriter(out, spec.width, spec.height, clock.fps) as writer:
         for i in range(n):
-            canvas = scene(grid, clock, clock.frame_time(i))
-            writer.write(render_frame(canvas.lum, canvas.color, atlas, spec))
+            t = clock.frame_time(i)
+            canvas = scene(grid, clock, t)
+            writer.write(render_frame(canvas.lum, canvas.color, atlas, spec, panel=panel(t) if panel else None))
             if progress:
                 progress(i + 1, n)
     return RenderStats(n, time.perf_counter() - start)

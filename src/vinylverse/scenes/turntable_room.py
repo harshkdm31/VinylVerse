@@ -8,7 +8,7 @@ the surface effects, from the song's timing sheet.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -37,6 +37,12 @@ class Palette:
     pot: RGB
     led: RGB
     ripple: RGB
+    # Set-piece colours, with defaults so a palette only names what it changes.
+    snow: RGB = (0.92, 0.95, 1.00)
+    pine: RGB = (0.36, 0.66, 0.52)
+    rose: RGB = (0.96, 0.26, 0.38)
+    stem: RGB = (0.38, 0.70, 0.40)
+    glow: RGB = (1.00, 0.80, 0.45)  # warm light from a lamp post or a streak
 
 
 NIGHT = Palette(
@@ -94,23 +100,61 @@ _MARKS = [(0.13, 0.4, 1.0), (0.17, 2.1, 0.7), (0.21, 3.9, 1.2), (0.24, 5.2, 0.8)
           (0.15, 4.6, 0.6), (0.19, 0.9, 0.9), (0.23, 2.8, 0.7), (0.29, 4.1, 1.1), (0.26, 5.9, 0.6)]
 
 
+@dataclass
+class RecordView:
+    """What a set piece needs to draw on the turning record.
+
+    ``pu``/``pv`` are desk-plane coordinates, ``r``/``ang`` polar coordinates
+    around the record centre, ``disc`` the record's mask, ``spin`` its
+    rotation. ``at(radius, angle)`` gives the screen point of a spot fixed to
+    the record (it turns with it), and ``SQUASH`` relates plane to screen.
+    """
+
+    u: np.ndarray
+    v: np.ndarray
+    px: float
+    pu: np.ndarray
+    pv: np.ndarray
+    r: np.ndarray
+    ang: np.ndarray
+    disc: np.ndarray
+    spin: float
+    palette: "Palette"
+
+    def at(self, radius: float, angle: float) -> tuple[float, float]:
+        rx, ry = RECORD
+        a = angle + self.spin
+        cx, cy = PLINTH
+        return cx + rx + radius * np.cos(a), cy + (ry + radius * np.sin(a)) * SQUASH
+
+
+RecordLayer = Callable[[Canvas, RecordView], None]
+RoomLayer = Callable[[Canvas, Grid], None]
+
+
 def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT,
                    ripples: Sequence[tuple[float, float]] = (), lamp: float = 1.0,
-                   flash: float = 0.0) -> Canvas:
+                   flash: float = 0.0, ripple_width: float = 1.0, ripple_depth: float = 1.0,
+                   on_record: Sequence[RecordLayer] = (), in_room: Sequence[RoomLayer] = ()) -> Canvas:
     """Paint the room with the record turned by ``spin`` radians.
 
     ``ripples`` are rings travelling outward across the vinyl, each given as
     (radius on the record, strength 0..1). Beat-reactive scenes add one per beat.
     ``lamp`` scales the lamp's brightness and light pool (1 = normal).
     ``flash`` (0..1) lifts the whole room for a moment, as on a drop.
+    ``ripple_width`` and ``ripple_depth`` scale the rings (2 = twice as wide or deep).
+    ``on_record`` layers draw on the record, under the tonearm; ``in_room`` layers
+    draw over the whole room (weather, particles) before the flash and vignette.
     """
     u, v, px = grid.u, grid.v, grid.px
     c = Canvas(grid)
     lum, color = _backdrop(grid, palette)
     c.lum[:], c.color[:] = lum, color
     _lamp(c, u, v, px, palette, lamp)
-    _turntable(c, u, v, px, spin, palette, ripples)
+    _turntable(c, u, v, px, spin, palette, ripples, ripple_width, ripple_depth, on_record)
     _lamplight(c, u, v, palette, lamp)
+    for layer in in_room:
+        layer(c, grid)
     if flash > 0:
         c.lum = np.clip(c.lum + flash * (0.35 * c.lum + 0.08), 0.0, 1.0)
     _vignette(c, u, v)
@@ -211,7 +255,7 @@ def _lamp(c, u, v, px, p, level=1.0):
     c.paint(S.fill(globe, px), np.clip(core * (0.55 + 0.45 * level), 0, 1), p.lamp)
 
 
-def _turntable(c, u, v, px, spin, p, ripples=()):
+def _turntable(c, u, v, px, spin, p, ripples=(), width=1.0, depth=1.0, on_record=()):
     cx, cy = PLINTH
     hw, hh = PLINTH_HALF
     pu, pv = S.tilt(u, v, cx, cy, SQUASH)
@@ -255,11 +299,11 @@ def _turntable(c, u, v, px, spin, p, ripples=()):
     # Ripples push the grooves outward like a wave through liquid, and light them up.
     wave = np.zeros_like(r)
     for radius, strength in ripples:
-        wave += strength * np.exp(-(((r - radius) / RIPPLE_WIDTH) ** 2))
+        wave += strength * np.exp(-(((r - radius) / (RIPPLE_WIDTH * width)) ** 2))
     wave = np.clip(wave, 0.0, 1.5)
     on_vinyl = S.smoothstep(LABEL_R, LABEL_R + 0.02, r)
     wave *= on_vinyl
-    grooves = (0.5 + 0.5 * np.cos(2 * np.pi * (r - 0.012 * wave) / GROOVE_PERIOD)) ** 2
+    grooves = (0.5 + 0.5 * np.cos(2 * np.pi * (r - 0.012 * depth * wave) / GROOVE_PERIOD)) ** 2
     # Pressing variations: groove brightness drifts slowly around the disc and turns with it.
     grooves *= 0.82 + 0.18 * np.cos(2.0 * (ang - spin) + 3.0 * np.sin(r * 9.0))
     light = -2.25  # direction of the light streak across the vinyl
@@ -287,6 +331,11 @@ def _turntable(c, u, v, px, spin, p, ripples=()):
     ring = np.exp(-(((r - LABEL_R) / 0.004) ** 2))
     c.paint(ring * 0.8, 0.25, p.label_a)
     c.paint(S.fill((r - 0.009) * SQUASH, px), 0.85, p.metal)  # spindle
+
+    if on_record:
+        view = RecordView(u, v, px, pu, pv, r, ang, disc, spin, p)
+        for layer in on_record:
+            layer(c, view)
 
     # Tonearm: pivot base, shadow, then the raised arm.
     pvx, pvy = PIVOT
