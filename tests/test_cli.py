@@ -34,3 +34,38 @@ def test_clip_command(tmp_path):
 
     # Re-rendering can skip the analysis.
     assert main(["clip", song, "-o", str(out), "--scale", "0.25", "--reuse"]) == 0
+
+
+def test_examples_command(capsys):
+    assert main(["examples"]) == 0
+    out = capsys.readouterr().out
+    for name in ("classic", "last_snow", "let_it_ripple", "bloom"):
+        assert name in out
+
+
+def test_check_command(tmp_path, capsys):
+    good = tmp_path / "good.py"
+    good.write_text('"""Hi."""\ntemplate("bloom")\nrose(bloom=drop)\nflash(at=drop)')
+    assert main(["check", str(good)]) == 0
+    out = capsys.readouterr().out
+    assert "ok - bloom (dusk), 2 effects" in out and "line   4  flash(at=8.00" in out
+
+    bad = tmp_path / "bad.py"
+    bad.write_text('template("bloom")\nimport os\nflash(at=later)')
+    assert main(["check", str(bad)]) == 1
+    err = capsys.readouterr().err
+    assert "2 problem(s)" in err and "line 2:" in err and "line 3:" in err
+
+
+def test_clip_with_example_and_bad_script(tmp_path, capsys):
+    from synth import make_song, write_wav
+
+    song = write_wav(make_song(bpm=124, seed=11), tmp_path / "song.wav")
+    out = tmp_path / "out"
+    assert main(["clip", song, "-o", str(out), "--scale", "0.2", "--example", "bloom"]) == 0
+    assert "scene: bloom.py (bloom, dusk)" in capsys.readouterr().out
+
+    bad = tmp_path / "bad.py"
+    bad.write_text("template('bloom')\nflash(at=nowhere)")
+    assert main(["clip", song, "-o", str(out), "--scale", "0.2", "--reuse", "--script", str(bad)]) == 1
+    assert "error in bad.py" in capsys.readouterr().err

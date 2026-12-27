@@ -44,10 +44,17 @@ class FrameSpec:
         return self.scene_height // self.cell_h
 
     def scaled(self, factor: float) -> "FrameSpec":
-        """A smaller (or larger) frame with the same layout and cell size, for previews and tests."""
+        """A smaller (or larger) frame with the same layout and cell size, for previews and tests.
+
+        Width and height stay even, which H.264 video needs.
+        """
+        cols = int(round(self.width * factor / self.cell_w))
+        if (cols * self.cell_w) % 2:
+            cols -= 1
+        height = int(round(self.height * factor))
         return FrameSpec(
-            width=int(round(self.width * factor / self.cell_w)) * self.cell_w,
-            height=int(round(self.height * factor)),
+            width=cols * self.cell_w,
+            height=height - height % 2,
             scene_height=int(round(self.scene_height * factor / self.cell_h)) * self.cell_h,
             cell_w=self.cell_w,
             cell_h=self.cell_h,

@@ -85,3 +85,10 @@ def test_panel_fills_the_area_under_the_scene(spec, atlas):
     assert np.all(frame[spec.scene_height:] == 200)
     with pytest.raises(ValueError, match="panel must be"):
         assemble_frame(compose(atlas, canvas.lum, canvas.color, spec), spec, panel[:-1])
+
+
+@pytest.mark.parametrize("factor", [0.2, 0.25, 0.3, 0.33, 0.5, 0.7])
+def test_scaled_frames_are_even_for_video(factor):
+    s = FrameSpec().scaled(factor)
+    assert s.width % 2 == 0 and s.height % 2 == 0
+    assert s.width % s.cell_w == 0 and s.scene_height % s.cell_h == 0
