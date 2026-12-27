@@ -57,6 +57,50 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_clip(args: argparse.Namespace) -> int:
+    import soundfile as sf
+
+    from .audio.ingest import AudioError
+    from .audio.timing import analyse, write_timing
+    from .clock import Clock
+    from .scenes import beat_vinyl
+    from .video import VideoError, mux_audio, render_clip
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    timing_path, segment_path = out / "timing.json", out / "segment.wav"
+    try:
+        if args.reuse and timing_path.exists() and segment_path.exists():
+            print(f"reusing {timing_path} and {segment_path}")
+        else:
+            t0 = time.perf_counter()
+            timing, segment = analyse(args.audio, start=args.start, end=args.end, tempo_scale=args.tempo_scale)
+            write_timing(timing, timing_path)
+            sf.write(str(segment_path), segment.samples, segment.sr)
+            seg = timing["segment"]
+            print(f"analysed in {time.perf_counter() - t0:.1f} s: {timing['bpm']:.1f} BPM, "
+                  f"segment {seg['start']:.2f}-{seg['end']:.2f} s ({seg['reason']})")
+
+        clock = Clock.load(timing_path)
+        spec = FrameSpec() if args.scale == 1.0 else FrameSpec().scaled(args.scale)
+        silent, final = out / "clip_silent.mp4", out / "clip.mp4"
+        step = max(1, clock.n_frames // 10)
+
+        def progress(i: int, n: int) -> None:
+            if i % step == 0 or i == n:
+                print(f"  frame {i}/{n}", flush=True)
+
+        print(f"rendering {clock.n_frames} frames at {spec.width}x{spec.height}, {clock.fps:g} fps")
+        stats = render_clip(clock, beat_vinyl, silent, spec, progress=progress)
+        mux_audio(silent, segment_path, final)
+    except (AudioError, VideoError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"rendered in {stats.seconds:.1f} s ({stats.ms_per_frame:.0f} ms per frame)")
+    print(f"wrote {final} and {silent}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vinylverse", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -77,6 +121,18 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--tempo-scale", type=float, default=1, choices=[0.5, 1, 2],
                          help="fix a half- or double-time tempo: 2 doubles the beats, 0.5 halves them")
     analyze.set_defaults(func=_cmd_analyze)
+
+    clip = sub.add_parser("clip", help="turn a song into a beat-reactive vinyl clip (MP4)")
+    clip.add_argument("audio", help="audio file (MP3, WAV, M4A, FLAC, OGG), up to 10 minutes")
+    clip.add_argument("-o", "--out", default="out", help="output folder (default: out)")
+    clip.add_argument("--start", type=float, help="segment start in seconds (snapped to a bar line)")
+    clip.add_argument("--end", type=float, help="segment end in seconds (snapped to a bar line)")
+    clip.add_argument("--tempo-scale", type=float, default=1, choices=[0.5, 1, 2],
+                      help="fix a half- or double-time tempo: 2 doubles the beats, 0.5 halves them")
+    clip.add_argument("--scale", type=float, default=1.0, help="frame scale, e.g. 0.5 for a quick preview")
+    clip.add_argument("--reuse", action="store_true",
+                      help="reuse timing.json and segment.wav already in the output folder")
+    clip.set_defaults(func=_cmd_clip)
     return parser
 
 
