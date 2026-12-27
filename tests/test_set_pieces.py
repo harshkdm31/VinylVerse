@@ -59,3 +59,30 @@ def test_figure_appears_at_its_time(clock, grid):
     src = BASE + "figure(appear=2)"
     assert changed(frame(grid, clock, BASE, 1.9), frame(grid, clock, src, 1.9)) == 0
     assert changed(frame(grid, clock, BASE, 2.5), frame(grid, clock, src, 2.5)) > 0.0005
+
+
+LIQUID = 'template("liquid_groove")\n'
+
+
+def test_ball_falls_into_view_and_lands(clock, grid):
+    from vinylverse.scenes.liquid import FALL_SECONDS
+
+    src = LIQUID + "ball(land=2)"
+    assert changed(frame(grid, clock, LIQUID, 2 - FALL_SECONDS - 0.1), frame(grid, clock, src, 2 - FALL_SECONDS - 0.1)) == 0
+    falling = frame(grid, clock, src, 1.7)
+    landed = frame(grid, clock, src, 2.6)
+    assert changed(frame(grid, clock, LIQUID, 1.7), falling) > 0.0005
+    assert changed(falling, landed) > 0.0005
+
+
+def test_ball_splash_lights_rings_on_the_record(clock, grid):
+    src = LIQUID + "ball(land=2)"
+    gain = frame(grid, clock, src, 2.15).lum - frame(grid, clock, LIQUID, 2.15).lum
+    assert (gain > 0.05).sum() > 20  # a ring of brighter cells around the impact
+
+
+def test_streak_grows_along_the_groove(clock, grid):
+    src = LIQUID + 'streak(start=1, color="cyan")'
+    sizes = [(np.abs(frame(grid, clock, src, t).color - frame(grid, clock, LIQUID, t).color).sum(-1) > 0.3).sum()
+             for t in (0.9, 1.5, 3.0)]
+    assert sizes[0] == 0 and sizes[1] < sizes[2]
