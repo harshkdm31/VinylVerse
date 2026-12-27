@@ -37,6 +37,12 @@ class Palette:
     pot: RGB
     led: RGB
     ripple: RGB
+    # Set-piece colours, with defaults so a palette only names what it changes.
+    snow: RGB = (0.92, 0.95, 1.00)
+    pine: RGB = (0.36, 0.66, 0.52)
+    rose: RGB = (0.96, 0.26, 0.38)
+    stem: RGB = (0.38, 0.70, 0.40)
+    glow: RGB = (1.00, 0.80, 0.45)  # warm light from a lamp post or a streak
 
 
 NIGHT = Palette(
