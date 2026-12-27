@@ -3,3 +3,6 @@
 Any chat model can direct. Providers are selected by a "provider:model"
 string, so the M3 bake-off can compare them on equal terms.
 """
+
+# Providers register themselves on import.
+from . import anthropic  # noqa: E402,F401
