@@ -125,3 +125,7 @@ def example(name: str) -> str:
 
 def load_scene(source: str, clock: Clock) -> SceneSpec:
     return build_spec(source, clock)
+
+
+# Set pieces register themselves when imported.
+from . import snow  # noqa: E402,F401
