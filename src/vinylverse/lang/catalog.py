@@ -106,12 +106,12 @@ BLOCKS: dict[str, Block] = {b.name: b for b in [
 TIME_NAMES = {
     "start": "the first frame (0 s)",
     "end": "the last frame",
-    "drop": "the drop; if the segment has none, the loudest bar line",
+    "drop": "the drop; if the segment has none, the bar line with the biggest jump in loudness",
 }
 TIME_FUNCS = {
     "beat": "beat(n): time of beat n (counting from 1)",
     "bar": "bar(n): time bar n starts (counting from 1)",
     "beats": "beats(k): the length of k beats, to add or subtract",
     "bars": "bars(k): the length of k bars",
-    "section": 'section("B").start / .end: where a section with that label starts or ends',
+    "section": 'section("B").start: where a section with that label starts (or .end, where it ends)',
 }
