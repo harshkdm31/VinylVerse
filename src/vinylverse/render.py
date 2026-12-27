@@ -29,9 +29,11 @@ class FrameSpec:
     width: int = 1080
     height: int = 1920
     scene_height: int = 1280
-    cell_w: int = 6
-    cell_h: int = 10
+    cell_w: int = 5
+    cell_h: int = 8
     background: tuple[int, int, int] = (7, 7, 12)
+    gamma: float = 0.8
+    underlay: float = 0.22
 
     @property
     def cols(self) -> int:
@@ -50,6 +52,8 @@ class FrameSpec:
             cell_w=self.cell_w,
             cell_h=self.cell_h,
             background=self.background,
+            gamma=self.gamma,
+            underlay=self.underlay,
         )
 
 
@@ -114,17 +118,25 @@ def compose(atlas: GlyphAtlas, lum: np.ndarray, color: np.ndarray, spec: FrameSp
     rows, cols = lum.shape
     h, w = spec.cell_h, spec.cell_w
 
-    idx = atlas.indices(lum)
+    lum = np.clip(lum, 0.0, 1.0)
+    # A gamma under 1 lifts mid-tones into denser glyphs, so shapes read clearly.
+    idx = atlas.indices(lum ** spec.gamma)
     mask = atlas.tiles[idx].transpose(0, 2, 1, 3).reshape(rows * h, cols * w)
 
     # Bright cells are drawn in fuller colour; dim cells keep their hue but fade.
-    gain = 0.35 + 0.65 * np.clip(lum, 0.0, 1.0)
+    gain = 0.5 + 0.5 * lum
     cell_rgb = np.clip(color * gain[..., None] * 255.0, 0, 255).astype(np.uint8)
     rgb = cv2.resize(cell_rgb, (cols * w, rows * h), interpolation=cv2.INTER_NEAREST)
 
     ink = cv2.multiply(rgb, cv2.merge([mask, mask, mask]), scale=1.0 / 255.0)
-    bg = np.empty_like(ink)
-    bg[:] = spec.background
+
+    # Underpaint: a dim, smoothed copy of the colours behind the glyphs, so
+    # shapes still read in the gaps between characters.
+    bg_cells = np.empty((rows, cols, 3), dtype=np.float32)
+    bg_cells[:] = np.asarray(spec.background, dtype=np.float32)
+    bg_cells += color * (lum[..., None] * spec.underlay * 255.0)
+    bg_cells = np.clip(bg_cells, 0, 255).astype(np.uint8)
+    bg = cv2.resize(bg_cells, (cols * w, rows * h), interpolation=cv2.INTER_LINEAR)
     return cv2.add(bg, ink)
 
 

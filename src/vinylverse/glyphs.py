@@ -51,6 +51,7 @@ class GlyphAtlas:
         font: str = DEFAULT_FONT,
         font_size: float | None = None,
         levels: int = 24,
+        bold: bool = True,
     ) -> "GlyphAtlas":
         """Render ``charset`` into tiles and group the glyphs into brightness bands."""
         if cell_w < 2 or cell_h < 2:
@@ -60,7 +61,7 @@ class GlyphAtlas:
             chars = " " + chars
         size = font_size if font_size is not None else cell_h * 0.95
 
-        tiles = np.stack([_render_glyph(c, cell_w, cell_h, font, size) for c in chars])
+        tiles = np.stack([_render_glyph(c, cell_w, cell_h, font, size, bold) for c in chars])
         raw = tiles.reshape(len(chars), -1).mean(axis=1) / 255.0
 
         order = np.argsort(raw, kind="stable")
@@ -89,11 +90,12 @@ class GlyphAtlas:
         return self.table[level, pick]
 
 
-def _render_glyph(char: str, w: int, h: int, font: str, size: float) -> np.ndarray:
+def _render_glyph(char: str, w: int, h: int, font: str, size: float, bold: bool) -> np.ndarray:
     """Draw one character white-on-black, centred in a w x h tile."""
     surface = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
     ctx = cairo.Context(surface)
-    ctx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    weight = cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL
+    ctx.select_font_face(font, cairo.FONT_SLANT_NORMAL, weight)
     ctx.set_font_size(size)
     opts = cairo.FontOptions()
     opts.set_antialias(cairo.ANTIALIAS_GRAY)
