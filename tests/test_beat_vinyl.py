@@ -36,3 +36,24 @@ def test_frames_differ_on_and_off_the_beat(clock):
     on = beat_vinyl(grid, clock, 2.0)
     off = beat_vinyl(grid, clock, 2.0 + 0.45)
     assert np.abs(on.lum - off.lum).mean() > 0.005
+
+
+def test_lamp_kicks_on_the_beat(clock):
+    from vinylverse.scenes.beat_vinyl import lamp_at
+
+    assert lamp_at(clock, 1.0) > lamp_at(clock, 1.4)
+
+
+def test_flash_only_after_the_drop(clock):
+    from vinylverse.scenes.beat_vinyl import flash_at
+
+    assert flash_at(clock, 1.9) == 0.0
+    assert flash_at(clock, 2.0) == pytest.approx(1.0)
+    assert flash_at(clock, 3.0) < 0.05
+
+
+def test_flash_brightens_the_room(clock):
+    grid = Grid(FrameSpec().scaled(0.5))
+    before = beat_vinyl(grid, clock, 1.99)
+    at = beat_vinyl(grid, clock, 2.0)
+    assert at.lum.mean() > before.lum.mean() + 0.03

@@ -95,11 +95,14 @@ _MARKS = [(0.13, 0.4, 1.0), (0.17, 2.1, 0.7), (0.21, 3.9, 1.2), (0.24, 5.2, 0.8)
 
 
 def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT,
-                   ripples: Sequence[tuple[float, float]] = ()) -> Canvas:
+                   ripples: Sequence[tuple[float, float]] = (), lamp: float = 1.0,
+                   flash: float = 0.0) -> Canvas:
     """Paint the room with the record turned by ``spin`` radians.
 
     ``ripples`` are rings travelling outward across the vinyl, each given as
     (radius on the record, strength 0..1). Beat-reactive scenes add one per beat.
+    ``lamp`` scales the lamp's brightness and light pool (1 = normal).
+    ``flash`` (0..1) lifts the whole room for a moment, as on a drop.
     """
     u, v, px = grid.u, grid.v, grid.px
     c = Canvas(grid)
@@ -107,9 +110,11 @@ def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT,
     _bookshelf(c, u, v, px, palette)
     _desk(c, u, v, px, palette)
     _plant(c, u, v, px, palette)
-    _lamp(c, u, v, px, palette)
+    _lamp(c, u, v, px, palette, lamp)
     _turntable(c, u, v, px, spin, palette, ripples)
-    _lamplight(c, u, v, palette)
+    _lamplight(c, u, v, palette, lamp)
+    if flash > 0:
+        c.lum = np.clip(c.lum + flash * (0.35 * c.lum + 0.08), 0.0, 1.0)
     _vignette(c, u, v)
     return c
 
@@ -176,7 +181,7 @@ def _plant(c, u, v, px, p):
     c.paint(S.fill(rim, px), 0.78, p.pot)
 
 
-def _lamp(c, u, v, px, p):
+def _lamp(c, u, v, px, p, level=1.0):
     lx, ly, lr = LAMP
     base = S.ellipse(u, v, lx, -0.02, 0.042, 0.012)
     stand = S.segment(u, v, lx, -0.025, lx, ly + lr * 0.8, 0.004)
@@ -184,7 +189,7 @@ def _lamp(c, u, v, px, p):
     c.paint(S.fill(base, px), 0.62, p.metal)
     c.paint(S.fill(stand, px), 0.70, p.metal)
     core = 1.0 - S.smoothstep(0.0, lr, np.hypot(u - lx, v - ly)) * 0.25
-    c.paint(S.fill(globe, px), core, p.lamp)
+    c.paint(S.fill(globe, px), np.clip(core * (0.55 + 0.45 * level), 0, 1), p.lamp)
 
 
 def _turntable(c, u, v, px, spin, p, ripples=()):
@@ -306,10 +311,10 @@ def _streak(ang, centre, width):
     return np.exp(-((d / width) ** 2)).astype(np.float32)
 
 
-def _lamplight(c, u, v, p):
+def _lamplight(c, u, v, p, level=1.0):
     lx, ly, _ = LAMP
     d2 = (u - lx) ** 2 + ((v - ly) * 1.3) ** 2
-    c.add_light(0.30 * np.exp(-d2 / 0.05), p.lamp)
+    c.add_light(0.30 * level * np.exp(-d2 / 0.05), p.lamp)
 
 
 def _vignette(c, u, v):

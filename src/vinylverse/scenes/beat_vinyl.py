@@ -15,6 +15,7 @@ from .turntable_room import LABEL_R, NIGHT, RECORD_R, Palette, spin_at, turntabl
 
 RIPPLE_BEATS = 1.25  # beats a ripple takes to cross from label to rim
 RIPPLE_FADE = 0.55  # seconds for a ripple to fade to ~37%
+FLASH_FADE = 0.3  # seconds for the drop flash to fade to ~37%
 
 
 def ripples_at(clock: Clock, t: float) -> list[tuple[float, float]]:
@@ -34,5 +35,17 @@ def ripples_at(clock: Clock, t: float) -> list[tuple[float, float]]:
     return out
 
 
+def lamp_at(clock: Clock, t: float) -> float:
+    """Lamp level: breathes with the overall loudness and kicks on each beat."""
+    return 0.75 + 0.25 * clock.energy_at(t) + 0.2 * clock.pulse(t, decay=0.15)
+
+
+def flash_at(clock: Clock, t: float) -> float:
+    """A short burst of light over the whole room right after the drop."""
+    since = clock.since_drop(t)
+    return 0.0 if since is None else float(np.exp(-since / FLASH_FADE))
+
+
 def beat_vinyl(grid: Grid, clock: Clock, t: float, palette: Palette = NIGHT) -> Canvas:
-    return turntable_room(grid, spin=spin_at(t), palette=palette, ripples=ripples_at(clock, t))
+    return turntable_room(grid, spin=spin_at(t), palette=palette, ripples=ripples_at(clock, t),
+                          lamp=lamp_at(clock, t), flash=flash_at(clock, t))
