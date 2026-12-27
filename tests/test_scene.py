@@ -65,3 +65,13 @@ def test_rotation_is_visible_beyond_the_label(grid):
     r = np.hypot(pu - rx, pv - ry)
     vinyl = (r > room_module.LABEL_R * 1.5) & (r < room_module.RECORD_R * 0.95)
     assert (np.abs(a.lum - b.lum)[vinyl] > 0.02).mean() > 0.2
+
+
+def test_cached_backdrop_matches_a_fresh_paint(grid):
+    room_module._BACKDROPS.clear()
+    fresh = turntable_room(grid, spin=0.3)
+    cached = turntable_room(grid, spin=0.3)
+    assert np.array_equal(fresh.lum, cached.lum) and np.array_equal(fresh.color, cached.color)
+    # Painting on a frame must not leak into the cache.
+    cached.lum[:] = 0
+    assert np.array_equal(turntable_room(grid, spin=0.3).lum, fresh.lum)

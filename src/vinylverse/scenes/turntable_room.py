@@ -106,10 +106,8 @@ def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT,
     """
     u, v, px = grid.u, grid.v, grid.px
     c = Canvas(grid)
-    _wall(c, u, v, px, palette)
-    _bookshelf(c, u, v, px, palette)
-    _desk(c, u, v, px, palette)
-    _plant(c, u, v, px, palette)
+    lum, color = _backdrop(grid, palette)
+    c.lum[:], c.color[:] = lum, color
     _lamp(c, u, v, px, palette, lamp)
     _turntable(c, u, v, px, spin, palette, ripples)
     _lamplight(c, u, v, palette, lamp)
@@ -117,6 +115,27 @@ def turntable_room(grid: Grid, spin: float = 0.0, palette: Palette = NIGHT,
         c.lum = np.clip(c.lum + flash * (0.35 * c.lum + 0.08), 0.0, 1.0)
     _vignette(c, u, v)
     return c
+
+
+# The wall, shelf, desk and plant never change during a clip, and the
+# bookshelf alone costs more than everything else in a frame. They are
+# painted once per frame layout and palette, then copied.
+_BACKDROPS: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+
+
+def _backdrop(grid: Grid, p: Palette) -> tuple[np.ndarray, np.ndarray]:
+    key = (grid.spec, p)
+    if key not in _BACKDROPS:
+        c = Canvas(grid)
+        u, v, px = grid.u, grid.v, grid.px
+        _wall(c, u, v, px, p)
+        _bookshelf(c, u, v, px, p)
+        _desk(c, u, v, px, p)
+        _plant(c, u, v, px, p)
+        if len(_BACKDROPS) >= 8:
+            _BACKDROPS.clear()
+        _BACKDROPS[key] = (c.lum.copy(), c.color.copy())
+    return _BACKDROPS[key]
 
 
 def _wall(c, u, v, px, p):
