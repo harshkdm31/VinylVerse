@@ -14,12 +14,12 @@ from pathlib import Path
 from .direct import Attempt, Direction, DirectorError
 
 
-def write_direction(d: Direction, out: str | Path) -> dict:
+def write_direction(d: Direction, out: str | Path, key: str = "") -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "scene.py").write_text(d.script)
     (out / "plan.md").write_text(_plan_md(d.plan, d.brief, d.model))
-    report = _report(True, d.model, d.attempts, title=d.spec.title, template=d.spec.template,
+    report = _report(True, d.model, d.attempts, key=key, title=d.spec.title, template=d.spec.template,
                      palette=d.spec.palette, warnings=d.warnings)
     (out / "director.json").write_text(json.dumps(report, indent=1))
     return report

@@ -206,18 +206,24 @@ def run_director(folder: Path, args: argparse.Namespace) -> Path:
     import json
 
     from .director import connect
+    from .director.cache import cache_key, cached_scene
     from .director.direct import DirectorError, direct
     from .director.report import write_direction, write_failure
 
     timing = json.loads((folder / "timing.json").read_text())
-    llm = connect(_model_name(args))
+    model, info = _model_name(args), _song_info(args)
+    key = cache_key(timing, info, model)
+    if not args.redirect and (scene := cached_scene(folder, key)):
+        print(f"  reusing the scene {model} wrote for this song and these options (--redirect for a new one)")
+        return scene
+    llm = connect(model)
     try:
-        result = direct(timing, _song_info(args), llm, max_attempts=args.attempts, sandbox=not args.no_sandbox,
+        result = direct(timing, info, llm, max_attempts=args.attempts, sandbox=not args.no_sandbox,
                         log=lambda msg: print(f"  {msg}", flush=True))
     except DirectorError as exc:
         write_failure(exc, folder)
         raise
-    report = write_direction(result, folder)
+    report = write_direction(result, folder, key=key)
     print(f"scene: \"{result.spec.title or 'untitled'}\" ({result.spec.template}, {result.spec.palette}) after "
           f"{report['attempts']} attempt(s), {report['input_tokens'] + report['output_tokens']} tokens")
     for w in result.warnings:
@@ -252,6 +258,8 @@ def _add_director_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--hint", help='style wish, e.g. "cozy winter night" or "neon"')
     p.add_argument("--attempts", type=int, default=4, help="first try plus retries (default 4)")
     p.add_argument("--no-sandbox", action="store_true", help="skip the test render of each draft")
+    p.add_argument("--redirect", action="store_true",
+                   help="ask for a new scene even if one was already written for the same song and options")
 
 
 def build_parser() -> argparse.ArgumentParser:
