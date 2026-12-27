@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** M2 is done: scenes are written in a small scene language, three set pieces exist (snow diorama, liquid groove, bloom), and the script types itself into a code panel under the scene. Next is M3: an LLM writes the scripts.
+> **Status:** the LLM director is in (first half of M3): a model reads the song and writes the scene, with checks, a sandboxed test render and retries. Next: comparing models and lyrics sources on a test set of songs.
 
 ## How it works
 
@@ -12,7 +12,7 @@ Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-syn
 4. The plan becomes a short scene script built from hand-made building blocks.
 5. Every frame is drawn as text characters and encoded to MP4.
 
-Today steps 1, 2, 4 and 5 exist: you pick or write the scene script yourself. Step 3, the LLM, comes in M3.
+All five steps exist. You can also skip step 3 and pick or write the scene script yourself.
 
 ## Setup
 
@@ -26,7 +26,14 @@ Requires Python 3.10+, ffmpeg on your PATH, and the Cairo library (`libcairo2` o
 
 ## Usage
 
-Turn a song into a clip:
+Turn a song into a clip, with an LLM writing the scene (see [docs/director.md](docs/director.md) for setup):
+
+```bash
+export ANTHROPIC_API_KEY=...     # or OPENAI_API_KEY=...
+vinylverse clip song.mp3 -o out/ --director --model anthropic:<model id> --title "Song" --lyrics lyrics.txt
+```
+
+Or without an LLM:
 
 ```bash
 vinylverse clip song.mp3 -o out/                        # out/clip.mp4, out/clip_silent.mp4, timing.json, segment.wav
@@ -42,6 +49,7 @@ Work with scene scripts:
 vinylverse examples                                     # list the bundled scenes
 vinylverse check my_scene.py                            # check a script and see what each line does
 vinylverse check my_scene.py --timing out/timing.json   # ...with this song's real times
+vinylverse direct out/ --model openai:<model id>        # have an LLM write out/scene.py for an analysed song
 ```
 
 The bottom third of every frame is the code panel: the scene script types itself in, each line lighting up when its moment comes, with the tempo, bar and beat in the status bar. `clip.mp4` has the segment's audio; `clip_silent.mp4` is the same video without it, for adding the song from a platform's licensed library when posting.
@@ -148,6 +156,7 @@ src/vinylverse/
   lang/                  scene language: catalog, checker, interpreter, generated reference
   examples/              bundled scene scripts
   panel.py               the code panel under the scene
+  director/              the LLM director: providers, brief, prompt, sandbox, review, retry loop, cache
   clock.py               scene-side view of timing.json: beat phase, pulse, energy, drop
   video.py               frame loop, ffmpeg encoding, audio muxing
   audio/ingest.py        decode, validate and normalise uploads (ffmpeg)
@@ -186,6 +195,6 @@ Contribution rules:
 | M0 | Glyph renderer and the turntable room still (done) |
 | M1 | Audio analysis and a beat-reactive vinyl clip from an MP3 (done) |
 | M2 | Template library, scene language and the code panel (done) |
-| M3 | LLM director with sandboxed scene scripts |
+| M3 | LLM director with sandboxed scene scripts (director done; model and lyrics bake-off next) |
 | M4 | Web app with a job queue |
 | M5 | Trending song and segment suggestions |
