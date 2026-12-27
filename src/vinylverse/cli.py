@@ -36,6 +36,27 @@ def _cmd_still(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_analyze(args: argparse.Namespace) -> int:
+    import soundfile as sf
+
+    from .audio.ingest import AudioError
+    from .audio.timing import analyse, write_timing
+
+    start = time.perf_counter()
+    try:
+        timing, segment_audio = analyse(args.audio, start=args.start, end=args.end, tempo_scale=args.tempo_scale)
+    except (AudioError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    write_timing(timing, out / "timing.json")
+    sf.write(str(out / "segment.wav"), segment_audio.samples, segment_audio.sr)
+    seg = timing["segment"]
+    print(f"{timing['bpm']:.1f} BPM, segment {seg['start']:.2f}-{seg['end']:.2f} s ({seg['reason']})")
+    print(f"wrote {out / 'timing.json'} and {out / 'segment.wav'} in {time.perf_counter() - start:.1f} s")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vinylverse", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -47,6 +68,15 @@ def build_parser() -> argparse.ArgumentParser:
     still.add_argument("--no-glow", action="store_true", help="skip the bloom pass")
     still.add_argument("--scene-only", action="store_true", help="crop to the scene, without the code-panel area")
     still.set_defaults(func=_cmd_still)
+
+    analyze = sub.add_parser("analyze", help="analyse a song and write timing.json for its best segment")
+    analyze.add_argument("audio", help="audio file (MP3, WAV, M4A, FLAC, OGG), up to 10 minutes")
+    analyze.add_argument("-o", "--out", default="out", help="output folder (default: out)")
+    analyze.add_argument("--start", type=float, help="segment start in seconds (snapped to a bar line)")
+    analyze.add_argument("--end", type=float, help="segment end in seconds (snapped to a bar line)")
+    analyze.add_argument("--tempo-scale", type=float, default=1, choices=[0.5, 1, 2],
+                         help="fix a half- or double-time tempo: 2 doubles the beats, 0.5 halves them")
+    analyze.set_defaults(func=_cmd_analyze)
     return parser
 
 

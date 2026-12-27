@@ -44,7 +44,7 @@ class Structure:
 
 
 def analyse_structure(audio: Audio, grid: BeatGrid, curves: EnergyCurves) -> Structure:
-    bars = _bar_edges(grid, audio.duration)
+    bars = bar_edges(grid, audio.duration)
     if len(bars) < 2 * MIN_SECTION_BARS + 1:
         return Structure([SongSection(0.0, audio.duration, "A", curves.window_mean(0, audio.duration))])
 
@@ -65,7 +65,7 @@ def analyse_structure(audio: Audio, grid: BeatGrid, curves: EnergyCurves) -> Str
     return Structure(sections, drops)
 
 
-def _bar_edges(grid: BeatGrid, duration: float) -> np.ndarray:
+def bar_edges(grid: BeatGrid, duration: float) -> np.ndarray:
     """Downbeats, extended backwards to the start of the song and closed at the end."""
     downs = grid.downbeats[grid.downbeats < duration]
     if not len(downs):
