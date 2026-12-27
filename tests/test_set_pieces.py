@@ -86,3 +86,35 @@ def test_streak_grows_along_the_groove(clock, grid):
     sizes = [(np.abs(frame(grid, clock, src, t).color - frame(grid, clock, LIQUID, t).color).sum(-1) > 0.3).sum()
              for t in (0.9, 1.5, 3.0)]
     assert sizes[0] == 0 and sizes[1] < sizes[2]
+
+
+BLOOM = 'template("bloom")\n'
+
+
+def red(c):
+    return float(((c.color[..., 0] - c.color[..., 2]) > 0.45).mean())
+
+
+def test_rose_grows_and_opens(clock, grid):
+    src = BLOOM + "rose(bud=0.5, bloom=3)"
+    sizes = [red(frame(grid, clock, src, t)) - red(frame(grid, clock, BLOOM, t)) for t in (0.4, 2.0, 3.5)]
+    assert sizes[0] == pytest.approx(0, abs=1e-6)
+    assert sizes[1] < sizes[2]
+
+
+def test_petals_fall_one_per_beat(clock, grid):
+    from vinylverse.scenes.bloom import FALL_SECONDS
+
+    src = BLOOM + "spin()\nrose(bud=0, bloom=1)\npetals(start=1.5, count=4)"
+    base = BLOOM + "spin()\nrose(bud=0, bloom=1)"
+    assert changed(frame(grid, clock, base, 1.4), frame(grid, clock, src, 1.4)) == 0
+    early = changed(frame(grid, clock, base, 1.6), frame(grid, clock, src, 1.6))
+    later = changed(frame(grid, clock, base, 1.5 + FALL_SECONDS + 1.6), frame(grid, clock, src, 1.5 + FALL_SECONDS + 1.6))
+    assert 0 < early < later
+
+
+def test_every_catalog_block_is_drawn():
+    from vinylverse.lang.catalog import BLOCKS
+    from vinylverse.scenes.scripted import CORE, SET_PIECES
+
+    assert set(BLOCKS) == CORE | set(SET_PIECES)

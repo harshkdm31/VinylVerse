@@ -128,4 +128,4 @@ def load_scene(source: str, clock: Clock) -> SceneSpec:
 
 
 # Set pieces register themselves when imported.
-from . import liquid, snow  # noqa: E402,F401
+from . import bloom, liquid, snow  # noqa: E402,F401
