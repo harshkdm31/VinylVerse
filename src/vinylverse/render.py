@@ -1,0 +1,137 @@
+"""Field-to-glyph compositor.
+
+A scene is described as two fields sampled at the centre of every character
+cell: ``lum`` (brightness, 0..1) and ``color`` (RGB, 0..1). The compositor
+turns them into pixels: brightness picks each cell's glyph from the atlas,
+colour tints it, and the tiles are stitched into an image.
+
+All heavy work is whole-array numpy and OpenCV on uint8 images, so a full
+1080x1920 frame takes a few tens of milliseconds.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .glyphs import GlyphAtlas
+
+
+@dataclass(frozen=True)
+class FrameSpec:
+    """Output frame layout: a 9:16 frame with the scene in the top part.
+
+    The bottom part is reserved for the code panel (added in a later PR).
+    """
+
+    width: int = 1080
+    height: int = 1920
+    scene_height: int = 1280
+    cell_w: int = 6
+    cell_h: int = 10
+    background: tuple[int, int, int] = (7, 7, 12)
+
+    @property
+    def cols(self) -> int:
+        return self.width // self.cell_w
+
+    @property
+    def rows(self) -> int:
+        return self.scene_height // self.cell_h
+
+    def scaled(self, factor: float) -> "FrameSpec":
+        """A smaller (or larger) frame with the same layout and cell size, for previews and tests."""
+        return FrameSpec(
+            width=int(round(self.width * factor / self.cell_w)) * self.cell_w,
+            height=int(round(self.height * factor)),
+            scene_height=int(round(self.scene_height * factor / self.cell_h)) * self.cell_h,
+            cell_w=self.cell_w,
+            cell_h=self.cell_h,
+            background=self.background,
+        )
+
+
+class Grid:
+    """Cell-centre coordinates of the scene area.
+
+    ``x`` and ``y`` are in pixels of the full-size frame; ``u`` and ``v`` are
+    resolution-independent (``u`` from -0.5 to 0.5 across the width, ``v``
+    scaled by the same unit, 0 at the scene's vertical centre, positive down).
+    Scenes are written in ``u``/``v`` so they look the same at any size.
+    """
+
+    def __init__(self, spec: FrameSpec):
+        self.spec = spec
+        rows, cols = spec.rows, spec.cols
+        j, i = np.mgrid[0:rows, 0:cols].astype(np.float32)
+        self.x = (i + 0.5) * spec.cell_w
+        self.y = (j + 0.5) * spec.cell_h
+        unit = float(spec.cols * spec.cell_w)
+        self.u = (self.x - unit / 2.0) / unit
+        self.v = (self.y - rows * spec.cell_h / 2.0) / unit
+        self.shape = (rows, cols)
+        # Size of one cell in u/v units, for anti-aliasing edges.
+        self.px = spec.cell_w / unit
+
+
+class Canvas:
+    """Back-to-front painter for brightness and colour fields."""
+
+    def __init__(self, grid: Grid):
+        self.grid = grid
+        self.lum = np.zeros(grid.shape, dtype=np.float32)
+        self.color = np.zeros(grid.shape + (3,), dtype=np.float32)
+
+    def paint(self, mask, lum, color) -> None:
+        """Lay a layer over what is there. ``mask`` (0..1) is the layer's opacity per cell.
+
+        ``lum`` may be a scalar or a field; ``color`` an RGB triple or a (rows, cols, 3) field.
+        """
+        m = np.clip(np.asarray(mask, dtype=np.float32), 0.0, 1.0)
+        m = np.broadcast_to(m, self.grid.shape)
+        lum = np.broadcast_to(np.asarray(lum, dtype=np.float32), self.grid.shape)
+        color = np.asarray(color, dtype=np.float32)
+        if color.ndim == 1:
+            color = np.broadcast_to(color, self.grid.shape + (3,))
+        self.lum += (lum - self.lum) * m
+        self.color += (color - self.color) * m[..., None]
+
+    def add_light(self, amount, color) -> None:
+        """Brighten additively (lamp light, glints). ``amount`` is a 0..1 field."""
+        a = np.clip(np.asarray(amount, dtype=np.float32), 0.0, 1.0)
+        a = np.broadcast_to(a, self.grid.shape)
+        self.lum = np.clip(self.lum + a, 0.0, 1.0)
+        color = np.asarray(color, dtype=np.float32)
+        self.color += (color - self.color) * (a[..., None] * 0.6)
+
+
+def compose(atlas: GlyphAtlas, lum: np.ndarray, color: np.ndarray, spec: FrameSpec) -> np.ndarray:
+    """Turn cell fields into an RGB uint8 image of the scene area."""
+    if (atlas.cell_w, atlas.cell_h) != (spec.cell_w, spec.cell_h):
+        raise ValueError("atlas cell size does not match the frame spec")
+    rows, cols = lum.shape
+    h, w = spec.cell_h, spec.cell_w
+
+    idx = atlas.indices(lum)
+    mask = atlas.tiles[idx].transpose(0, 2, 1, 3).reshape(rows * h, cols * w)
+
+    # Bright cells are drawn in fuller colour; dim cells keep their hue but fade.
+    gain = 0.35 + 0.65 * np.clip(lum, 0.0, 1.0)
+    cell_rgb = np.clip(color * gain[..., None] * 255.0, 0, 255).astype(np.uint8)
+    rgb = cv2.resize(cell_rgb, (cols * w, rows * h), interpolation=cv2.INTER_NEAREST)
+
+    ink = cv2.multiply(rgb, cv2.merge([mask, mask, mask]), scale=1.0 / 255.0)
+    bg = np.empty_like(ink)
+    bg[:] = spec.background
+    return cv2.add(bg, ink)
+
+
+def assemble_frame(scene_rgb: np.ndarray, spec: FrameSpec) -> np.ndarray:
+    """Place the scene image at the top of a full frame; the rest is background."""
+    frame = np.empty((spec.height, spec.width, 3), dtype=np.uint8)
+    frame[:] = spec.background
+    h, w = scene_rgb.shape[:2]
+    frame[:h, :w] = scene_rgb
+    return frame
