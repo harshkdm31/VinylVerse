@@ -57,7 +57,8 @@ def parse_lrc(text: str, song_end: float | None = None) -> list[LyricLine]:
 
 
 def looks_like_lrc(text: str) -> bool:
-    return sum(1 for line in text.splitlines() if _TAG.match(line.strip())) >= 2
+    """True if any line starts with a time tag like [01:02.50]."""
+    return any(_TAG.match(line.strip()) for line in text.splitlines())
 
 
 def for_segment(lines: list[LyricLine], start: float, end: float) -> list[LyricLine]:

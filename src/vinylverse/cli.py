@@ -66,6 +66,7 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     from .director.direct import DirectorError
     from .director.llm import LLMError
     from .lang.check import ScriptError
+    from .lyrics.lrclib import LyricsError
     from .panel import CodePanel
     from .render import panel_size
     from .scenes import example, load_scene, scripted
@@ -89,6 +90,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
 
         clock = Clock.load(timing_path)
         spec = FrameSpec() if args.scale == 1.0 else FrameSpec().scaled(args.scale)
+        if args.lyrics_source:
+            run_lyrics(out, args.lyrics_source, args.title, args.artist)
         if args.director:
             print("directing:")
             args.script = str(run_director(out, args))
@@ -114,6 +117,9 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     except (DirectorError, LLMError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         print(f"see {out / 'director.json'}; or render a bundled scene with --example", file=sys.stderr)
+        return 1
+    except LyricsError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
     except (AudioError, VideoError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -182,12 +188,14 @@ def _cmd_examples(args: argparse.Namespace) -> int:
     return 0
 
 
-def _song_info(args: argparse.Namespace):
+def _song_info(args: argparse.Namespace, folder: Path | None = None):
     from .director.brief import SongInfo
 
     lyrics = ""
     if getattr(args, "lyrics", None):
         lyrics = Path(args.lyrics).read_text(encoding="utf-8", errors="replace")
+    elif folder is not None and (folder / "lyrics.txt").exists():
+        lyrics = (folder / "lyrics.txt").read_text(encoding="utf-8", errors="replace")
     return SongInfo(title=args.title or "", artist=args.artist or "", lyrics=lyrics, hint=args.hint or "")
 
 
@@ -211,7 +219,7 @@ def run_director(folder: Path, args: argparse.Namespace) -> Path:
     from .director.report import write_direction, write_failure
 
     timing = json.loads((folder / "timing.json").read_text())
-    model, info = _model_name(args), _song_info(args)
+    model, info = _model_name(args), _song_info(args, folder)
     key = cache_key(timing, info, model)
     if not args.redirect and (scene := cached_scene(folder, key)):
         print(f"  reusing the scene {model} wrote for this song and these options (--redirect for a new one)")
@@ -247,6 +255,36 @@ def _cmd_direct(args: argparse.Namespace) -> int:
             print(f"see {folder / 'director.json'} and {folder / 'scene_rejected.py'}", file=sys.stderr)
         return 1
     print(f"wrote {path}, {folder / 'plan.md'} and {folder / 'director.json'}")
+    return 0
+
+
+def run_lyrics(folder: Path, source: str, title: str, artist: str) -> None:
+    from .lyrics.stage import attach, get_lyrics
+
+    lyrics = get_lyrics(source, folder, title=title or "", artist=artist or "")
+    timing = attach(folder, lyrics)
+    if lyrics is None:
+        print("lyrics: none found")
+    elif lyrics.instrumental:
+        print(f"lyrics: {lyrics.source} says this is instrumental")
+    else:
+        kind = "synced" if lyrics.synced else "plain text"
+        print(f"lyrics: {lyrics.source}, {kind}, {len(timing['lyrics'])} lines sung during the clip")
+
+
+def _cmd_lyrics(args: argparse.Namespace) -> int:
+    from .lyrics.lrclib import LyricsError
+
+    folder = Path(args.folder)
+    if not (folder / "timing.json").exists():
+        print(f"error: no timing.json in {folder}; run `vinylverse analyze song.mp3 -o {folder}` first", file=sys.stderr)
+        return 1
+    try:
+        run_lyrics(folder, args.source, args.title, args.artist)
+    except (LyricsError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {folder / 'lyrics.txt'} and updated {folder / 'timing.json'}")
     return 0
 
 
@@ -300,6 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--director", action="store_true",
                        help="have an LLM write the scene (see the director options below)")
     _add_director_options(clip)
+    clip.add_argument("--lyrics-source", help="find lyrics first: auto, lrclib, whisper[:size] or file:PATH")
     clip.set_defaults(func=_cmd_clip)
 
     check = sub.add_parser("check", help="check a scene script and show what it does")
@@ -311,6 +350,14 @@ def build_parser() -> argparse.ArgumentParser:
     direct_cmd.add_argument("folder", help="folder with timing.json (from analyze or clip)")
     _add_director_options(direct_cmd)
     direct_cmd.set_defaults(func=_cmd_direct)
+
+    lyrics_cmd = sub.add_parser("lyrics", help="find the lyrics for an analysed song, for the director")
+    lyrics_cmd.add_argument("folder", help="folder with timing.json and segment.wav (from analyze or clip)")
+    lyrics_cmd.add_argument("--source", default="auto",
+                            help="auto, lrclib, whisper[:size] or file:PATH (default auto)")
+    lyrics_cmd.add_argument("--title", help="song title (LRCLIB needs it)")
+    lyrics_cmd.add_argument("--artist", help="artist (LRCLIB needs it)")
+    lyrics_cmd.set_defaults(func=_cmd_lyrics)
 
     examples = sub.add_parser("examples", help="list the bundled scene scripts")
     examples.set_defaults(func=_cmd_examples)
