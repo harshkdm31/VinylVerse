@@ -63,6 +63,8 @@ def _cmd_clip(args: argparse.Namespace) -> int:
     from .audio.ingest import AudioError
     from .audio.timing import analyse, write_timing
     from .clock import Clock
+    from .director.direct import DirectorError
+    from .director.llm import LLMError
     from .lang.check import ScriptError
     from .panel import CodePanel
     from .render import panel_size
@@ -87,6 +89,9 @@ def _cmd_clip(args: argparse.Namespace) -> int:
 
         clock = Clock.load(timing_path)
         spec = FrameSpec() if args.scale == 1.0 else FrameSpec().scaled(args.scale)
+        if args.director:
+            print("directing:")
+            args.script = str(run_director(out, args))
         source, script_name = _script_source(args)
         scene_spec = load_scene(source, clock)
         pw, ph = panel_size(spec)
@@ -105,6 +110,10 @@ def _cmd_clip(args: argparse.Namespace) -> int:
         mux_audio(silent, segment_path, final)
     except ScriptError as exc:
         print(f"error in {script_name}:\n{exc}", file=sys.stderr)
+        return 1
+    except (DirectorError, LLMError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        print(f"see {out / 'director.json'}; or render a bundled scene with --example", file=sys.stderr)
         return 1
     except (AudioError, VideoError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -173,6 +182,86 @@ def _cmd_examples(args: argparse.Namespace) -> int:
     return 0
 
 
+def _song_info(args: argparse.Namespace):
+    from .director.brief import SongInfo
+
+    lyrics = ""
+    if getattr(args, "lyrics", None):
+        lyrics = Path(args.lyrics).read_text(encoding="utf-8", errors="replace")
+    return SongInfo(title=args.title or "", artist=args.artist or "", lyrics=lyrics, hint=args.hint or "")
+
+
+def _model_name(args: argparse.Namespace) -> str:
+    import os
+
+    name = getattr(args, "model", None) or os.environ.get("VINYLVERSE_MODEL", "")
+    if not name:
+        raise ValueError("choose a model with --model provider:model (or set VINYLVERSE_MODEL), "
+                         "e.g. --model anthropic:<model id> or --model openai:<model id>")
+    return name
+
+
+def run_director(folder: Path, args: argparse.Namespace) -> Path:
+    """Write scene.py for the analysed song in ``folder``. Returns the script path."""
+    import json
+
+    from .director import connect
+    from .director.cache import cache_key, cached_scene
+    from .director.direct import DirectorError, direct
+    from .director.report import write_direction, write_failure
+
+    timing = json.loads((folder / "timing.json").read_text())
+    model, info = _model_name(args), _song_info(args)
+    key = cache_key(timing, info, model)
+    if not args.redirect and (scene := cached_scene(folder, key)):
+        print(f"  reusing the scene {model} wrote for this song and these options (--redirect for a new one)")
+        return scene
+    llm = connect(model)
+    try:
+        result = direct(timing, info, llm, max_attempts=args.attempts, sandbox=not args.no_sandbox,
+                        log=lambda msg: print(f"  {msg}", flush=True))
+    except DirectorError as exc:
+        write_failure(exc, folder)
+        raise
+    report = write_direction(result, folder, key=key)
+    print(f"scene: \"{result.spec.title or 'untitled'}\" ({result.spec.template}, {result.spec.palette}) after "
+          f"{report['attempts']} attempt(s), {report['input_tokens'] + report['output_tokens']} tokens")
+    for w in result.warnings:
+        print(f"  note: {w}")
+    return folder / "scene.py"
+
+
+def _cmd_direct(args: argparse.Namespace) -> int:
+    from .director.direct import DirectorError
+    from .director.llm import LLMError
+
+    folder = Path(args.folder)
+    if not (folder / "timing.json").exists():
+        print(f"error: no timing.json in {folder}; run `vinylverse analyze song.mp3 -o {folder}` first", file=sys.stderr)
+        return 1
+    try:
+        path = run_director(folder, args)
+    except (DirectorError, LLMError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if isinstance(exc, DirectorError):
+            print(f"see {folder / 'director.json'} and {folder / 'scene_rejected.py'}", file=sys.stderr)
+        return 1
+    print(f"wrote {path}, {folder / 'plan.md'} and {folder / 'director.json'}")
+    return 0
+
+
+def _add_director_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--model", help="director model as provider:model (default: $VINYLVERSE_MODEL)")
+    p.add_argument("--title", help="song title, for the director")
+    p.add_argument("--artist", help="artist, for the director")
+    p.add_argument("--lyrics", help="text file with the lyrics (sent to the model, never shown in the clip)")
+    p.add_argument("--hint", help='style wish, e.g. "cozy winter night" or "neon"')
+    p.add_argument("--attempts", type=int, default=4, help="first try plus retries (default 4)")
+    p.add_argument("--no-sandbox", action="store_true", help="skip the test render of each draft")
+    p.add_argument("--redirect", action="store_true",
+                   help="ask for a new scene even if one was already written for the same song and options")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vinylverse", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -208,12 +297,20 @@ def build_parser() -> argparse.ArgumentParser:
     which = clip.add_mutually_exclusive_group()
     which.add_argument("--example", help="bundled scene script to use (see `vinylverse examples`; default classic)")
     which.add_argument("--script", help="your own scene script file")
+    which.add_argument("--director", action="store_true",
+                       help="have an LLM write the scene (see the director options below)")
+    _add_director_options(clip)
     clip.set_defaults(func=_cmd_clip)
 
     check = sub.add_parser("check", help="check a scene script and show what it does")
     check.add_argument("script", help="scene script file")
     check.add_argument("--timing", help="timing.json to resolve times against (default: a sample 20 s clip)")
     check.set_defaults(func=_cmd_check)
+
+    direct_cmd = sub.add_parser("direct", help="have an LLM write the scene for an analysed song")
+    direct_cmd.add_argument("folder", help="folder with timing.json (from analyze or clip)")
+    _add_director_options(direct_cmd)
+    direct_cmd.set_defaults(func=_cmd_direct)
 
     examples = sub.add_parser("examples", help="list the bundled scene scripts")
     examples.set_defaults(func=_cmd_examples)
