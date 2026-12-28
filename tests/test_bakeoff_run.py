@@ -77,3 +77,17 @@ def test_a_broken_song_does_not_stop_the_run(audio_dir, tmp_path):
                       connect=fake_connect({"fake:good": [GOOD]}), log=lambda m: None)
     mod = rows(out / "models.jsonl")
     assert mod[0]["stage"] == "analysis" and not mod[0]["ok"] and mod[1]["ok"]
+
+
+def test_run_command(audio_dir, tmp_path, monkeypatch, capsys):
+    from vinylverse import director
+    from vinylverse.cli import main
+
+    monkeypatch.setattr(director, "connect", fake_connect({"fake:good": [GOOD, GOOD]}))
+    out = tmp_path / "b"
+    code = main(["bakeoff", "run", str(audio_dir / "manifest.json"), "--models", "fake:good",
+                 "--lyrics-sources", "", "--no-previews", "-o", str(out)])
+    assert code == 0
+    text = capsys.readouterr().out
+    assert "note: 2 songs; the plan is 10" in text and "next: vinylverse bakeoff blind" in text
+    assert len(rows(out / "models.jsonl")) == 2

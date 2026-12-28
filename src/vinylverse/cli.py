@@ -288,6 +288,37 @@ def _cmd_lyrics(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bakeoff(args: argparse.Namespace) -> int:
+    from .bakeoff.manifest import ManifestError, load_manifest
+    from .bakeoff.run import reset, run_bakeoff
+    from .bakeoff.score import blind, summary
+
+    out = Path(args.out)
+    try:
+        if args.step == "run":
+            manifest = load_manifest(args.manifest)
+            for w in manifest.warnings:
+                print(f"note: {w}")
+            models = [m.strip() for m in args.models.split(",") if m.strip()]
+            sources = [s.strip() for s in args.lyrics_sources.split(",") if s.strip()]
+            if args.fresh:
+                reset(out)
+            run_bakeoff(manifest, models, sources, out, previews=not args.no_previews, scale=args.scale,
+                        attempts=args.attempts)
+            print(f"results in {out / 'models.jsonl'} and {out / 'lyrics.jsonl'}; next: vinylverse bakeoff blind")
+        elif args.step == "blind":
+            folder = blind(out)
+            print(f"rate the clips in {folder} in {folder / 'ratings.csv'} (1-5 each); "
+                  f"don't open key.json until you're done; then: vinylverse bakeoff score")
+        else:
+            summary(out)
+            print((out / "summary.md").read_text())
+    except (ManifestError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _add_director_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", help="director model as provider:model (default: $VINYLVERSE_MODEL)")
     p.add_argument("--title", help="song title, for the director")
@@ -358,6 +389,22 @@ def build_parser() -> argparse.ArgumentParser:
     lyrics_cmd.add_argument("--title", help="song title (LRCLIB needs it)")
     lyrics_cmd.add_argument("--artist", help="artist (LRCLIB needs it)")
     lyrics_cmd.set_defaults(func=_cmd_lyrics)
+
+    bake = sub.add_parser("bakeoff", help="compare director models and lyrics sources on a set of songs")
+    steps = bake.add_subparsers(dest="step", required=True)
+    run = steps.add_parser("run", help="run every song through every lyrics source and model")
+    run.add_argument("manifest", help="JSON list of songs (see docs/bakeoff-songs.example.json)")
+    run.add_argument("--models", required=True, help="comma-separated provider:model list")
+    run.add_argument("--lyrics-sources", default="lrclib,whisper:small",
+                     help="comma-separated lyrics sources to compare (default lrclib,whisper:small)")
+    run.add_argument("--no-previews", action="store_true", help="skip rendering preview clips")
+    run.add_argument("--scale", type=float, default=0.35, help="preview size (default 0.35)")
+    run.add_argument("--attempts", type=int, default=4, help="director attempts per song (default 4)")
+    run.add_argument("--fresh", action="store_true", help="forget earlier results (keeps the song analyses)")
+    for step in (run, steps.add_parser("blind", help="make an anonymous set of previews to rate"),
+                 steps.add_parser("score", help="combine results and ratings into summary.md")):
+        step.add_argument("-o", "--out", default="bakeoff", help="bake-off folder (default bakeoff)")
+    bake.set_defaults(func=_cmd_bakeoff)
 
     examples = sub.add_parser("examples", help="list the bundled scene scripts")
     examples.set_defaults(func=_cmd_examples)
