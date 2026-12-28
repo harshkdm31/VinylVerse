@@ -1,0 +1,15 @@
+{
+  "name": "first-ten",
+  "songs": [
+    {"id": "song01", "audio": "song01.mp3", "title": "Title", "artist": "Artist", "lyrics_reference": "song01.lrc", "notes": "under 90 BPM, soft intro"},
+    {"id": "song02", "audio": "song02.mp3", "title": "Title", "artist": "Artist", "lyrics_reference": "song02.lrc", "notes": "90-110 BPM"},
+    {"id": "song03", "audio": "song03.mp3", "title": "Title", "artist": "Artist", "lyrics_reference": "song03.lrc", "notes": "110-130 BPM, clear drop"},
+    {"id": "song04", "audio": "song04.mp3", "title": "Title", "artist": "Artist", "notes": "130-150 BPM"},
+    {"id": "song05", "audio": "song05.mp3", "title": "Title", "artist": "Artist", "tempo_scale": 2, "notes": "over 150 BPM, tracked at half time"},
+    {"id": "song06", "audio": "song06.mp3", "title": "Title", "artist": "Artist", "notes": "acoustic or ballad"},
+    {"id": "song07", "audio": "song07.mp3", "title": "Title", "artist": "Artist", "notes": "dense mix: hip-hop or rock"},
+    {"id": "song08", "audio": "song08.mp3", "title": "Title", "artist": "Artist", "notes": "electronic with a long build"},
+    {"id": "song09", "audio": "song09.mp3", "title": "Title", "artist": "Artist", "notes": "not in English"},
+    {"id": "song10", "audio": "song10.mp3", "title": "Title", "artist": "Artist", "hint": "neon", "notes": "instrumental"}
+  ]
+}
