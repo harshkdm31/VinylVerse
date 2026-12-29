@@ -139,3 +139,27 @@ def test_download_names():
     assert _download_name(Job("abc", options={"title": "Ünïcode! Song"}), "clip_silent.mp4") == \
         "vinylverse-n-code-song-clip-silent.mp4"
     assert _download_name(Job("abc123"), "preview.png") == "vinylverse-abc123-preview.png"
+
+
+def test_again_makes_a_child_job(app_client, song_bytes):
+    client, queue, store = app_client
+    parent = upload(client, song_bytes, title="Snow", scene="director", model="fake:m", hint="cold",
+                    lyrics_source="none", scale="0.5").json()
+
+    assert client.post(f"/jobs/{parent['id']}/again").status_code == 409  # still queued
+    store.update(parent["id"], status="failed")
+    r = client.post(f"/jobs/{parent['id']}/again")
+    assert r.status_code == 409 and "upload it again" in r.json()["detail"]  # failed before analysis
+
+    (store.folder(parent["id"]) / "timing.json").write_text("{}")
+    store.update(parent["id"], status="done")
+    child = client.post(f"/jobs/{parent['id']}/again", data={"hint": "warmer", "scale": "1"}).json()
+    assert child["parent"] == parent["id"] and queue.submitted[-1] == child["id"]
+    opts = child["options"]
+    assert (opts["hint"], opts["scale"], opts["title"], opts["scene"], opts["model"]) == \
+        ("warmer", 1.0, "Snow", "director", "fake:m")
+    assert opts["redirect"] is True and opts["audio"] == "input.wav"
+
+    r = client.post(f"/jobs/{parent['id']}/again", data={"scene": "example:nope"})
+    assert r.status_code == 400
+    assert client.post("/jobs/missing/again").status_code == 404

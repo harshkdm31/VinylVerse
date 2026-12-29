@@ -3,6 +3,7 @@
   POST   /jobs               upload audio and options -> a queued job
   GET    /jobs               recent jobs, newest first
   GET    /jobs/{id}          one job: status, stage, progress, message, files ready
+  POST   /jobs/{id}/again    a new job from the same song and segment, with changed options
   GET    /jobs/{id}/files/{name}   download an output (clip.mp4, preview.png, scene.py, ...)
   DELETE /jobs/{id}          remove a finished job and its files
   GET    /health             is the API up, and which queue it uses
@@ -87,6 +88,37 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
             raise
         queue.submit(job.id)
         return view(job.id)
+
+    @app.post("/jobs/{job_id}/again", status_code=202)
+    def again(
+        job_id: str,
+        scene: str | None = Form(None),
+        model: str | None = Form(None),
+        hint: str | None = Form(None),
+        title: str | None = Form(None),
+        artist: str | None = Form(None),
+        scale: float | None = Form(None),
+    ):
+        """Regenerate (same options, a fresh scene) or tweak (change the scene, hint or size).
+
+        The new job reuses this job's analysis, segment and lyrics, so it skips straight to the scene."""
+        parent = found(job_id)
+        if parent.status in ("queued", "running"):
+            raise HTTPException(409, f"the job is {parent.status}; wait for it to finish")
+        if not (store.folder(parent.id) / "timing.json").is_file():
+            raise HTTPException(409, "this job never got past analysing the song; upload it again")
+        old = parent.options
+        changed = {k: v for k, v in dict(scene=scene, model=model, hint=hint, title=title, artist=artist,
+                                         scale=scale).items() if v is not None}
+        merged = {**old, **changed}
+        options = _options(merged.get("title", ""), merged.get("artist", ""), merged.get("hint", ""),
+                           merged.get("scene", "example:classic"), merged.get("model", ""),
+                           old.get("lyrics_source", "none"), old.get("start"), old.get("end"),
+                           old.get("tempo_scale", 1), merged.get("scale", 1.0))
+        child = store.create({**options, "audio": old.get("audio"), "filename": old.get("filename", ""),
+                              "redirect": True}, parent=parent.id)
+        queue.submit(child.id)
+        return view(child.id)
 
     @app.get("/jobs")
     def list_jobs(limit: int = Query(20, ge=1, le=200)):
