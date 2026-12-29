@@ -19,6 +19,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 lyrics = ["faster-whisper>=1.0"]
+app = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "rq>=1.16", "redis>=5", "streamlit>=1.35",
+       "httpx>=0.27"]
 
 [project.scripts]
 vinylverse = "vinylverse.cli:main"
