@@ -83,3 +83,31 @@ def test_too_short_song_is_refused(app_client, tmp_path):
     sf.write(short, np.zeros(22050 * 5, dtype=np.float32) + 0.1, 22050)
     r = upload(app_client[0], short.read_bytes())
     assert r.status_code == 400 and "15 s to 10 min" in r.json()["detail"]
+
+
+def test_status_list_and_delete(app_client, song_bytes):
+    client, _, store = app_client
+    first = upload(client, song_bytes, lyrics_source="none").json()
+    second = upload(client, song_bytes, lyrics_source="none").json()
+    assert first["files"] == []
+
+    status = client.get(f"/jobs/{first['id']}").json()
+    assert status["status"] == "queued" and status["progress"] == 0
+    store.update(first["id"], status="running", stage="render", progress=0.5, message="rendering frame 9 of 18")
+    (store.folder(first["id"]) / "preview.png").write_bytes(b"png")
+    status = client.get(f"/jobs/{first['id']}").json()
+    assert (status["stage"], status["progress"], status["files"]) == ("render", 0.5, ["preview.png"])
+
+    listed = client.get("/jobs?limit=5").json()
+    assert [j["id"] for j in listed["jobs"]] == [second["id"], first["id"]] and listed["queued"] == 1
+
+    assert client.delete(f"/jobs/{first['id']}").status_code == 409
+    store.update(first["id"], status="done")
+    assert client.delete(f"/jobs/{first['id']}").status_code == 204
+    assert client.get(f"/jobs/{first['id']}").status_code == 404
+    assert not store.folder(first["id"]).exists()
+
+
+@pytest.mark.parametrize("job_id", ["nope", "..%2F..%2Fetc", "a.b"])
+def test_unknown_jobs_are_404(app_client, job_id):
+    assert app_client[0].get(f"/jobs/{job_id}").status_code == 404

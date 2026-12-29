@@ -1,7 +1,10 @@
 """The HTTP API: upload a song, follow the job, download the clip.
 
-  POST /jobs                 upload audio and options -> a queued job
-  GET  /health               is the API up, and which queue it uses
+  POST   /jobs               upload audio and options -> a queued job
+  GET    /jobs               recent jobs, newest first
+  GET    /jobs/{id}          one job: status, stage, progress, message, files ready
+  DELETE /jobs/{id}          remove a finished job and its files
+  GET    /health             is the API up, and which queue it uses
 """
 
 from __future__ import annotations
@@ -10,10 +13,11 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 
 from ..audio.ingest import ALLOWED_SUFFIXES, MAX_SECONDS, MIN_SECONDS, AudioError, probe_duration
 from ..scenes.scripted import EXAMPLES
+from .pipeline import OUTPUTS
 from .queue import Queue, make_queue
 from .store import JobStore
 
@@ -77,9 +81,42 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
             store.delete(job.id)
             raise
         queue.submit(job.id)
-        return store.get(job.id).as_dict()
+        return view(job.id)
 
+    @app.get("/jobs")
+    def list_jobs(limit: int = Query(20, ge=1, le=200)):
+        return {"jobs": [_view(store, job) for job in store.list(limit)], "queued": store.count("queued")}
+
+    @app.get("/jobs/{job_id}")
+    def get_job(job_id: str):
+        return view(job_id)
+
+    @app.delete("/jobs/{job_id}", status_code=204)
+    def delete_job(job_id: str):
+        job = found(job_id)
+        if job.status in ("queued", "running"):
+            raise HTTPException(409, f"the job is {job.status}; delete it once it has finished")
+        store.delete(job_id)
+
+    def found(job_id: str):
+        job = store.get(job_id)
+        if job is None:
+            raise HTTPException(404, "no such job")
+        return job
+
+    def view(job_id: str) -> dict:
+        return _view(store, found(job_id))
+
+    app.state.found = found
     return app
+
+
+def _view(store: JobStore, job) -> dict:
+    """A job as the API shows it: its record, plus the output files that exist so far."""
+    data = job.as_dict()
+    folder = store.folder(job.id)
+    data["files"] = [name for name in OUTPUTS if (folder / name).is_file()]
+    return data
 
 
 def _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale) -> dict:
