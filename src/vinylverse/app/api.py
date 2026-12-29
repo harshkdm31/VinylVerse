@@ -1,0 +1,118 @@
+"""The HTTP API: upload a song, follow the job, download the clip.
+
+  POST /jobs                 upload audio and options -> a queued job
+  GET  /health               is the API up, and which queue it uses
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+
+from ..audio.ingest import ALLOWED_SUFFIXES, MAX_SECONDS, MIN_SECONDS, AudioError, probe_duration
+from ..scenes.scripted import EXAMPLES
+from .queue import Queue, make_queue
+from .store import JobStore
+
+CHUNK = 1024 * 1024
+LYRICS_SOURCES = ("none", "auto", "lrclib", "whisper:tiny", "whisper:base", "whisper:small")
+
+
+@dataclass
+class Settings:
+    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("VINYLVERSE_DATA", "data")))
+    max_upload_mb: int = int(os.environ.get("VINYLVERSE_MAX_UPLOAD_MB", "100"))
+
+
+def examples() -> list[str]:
+    return sorted(p.stem for p in EXAMPLES.glob("*.py"))
+
+
+def create_app(settings: Settings | None = None, queue: Queue | None = None) -> FastAPI:
+    settings = settings or Settings()
+    store = JobStore(settings.data_dir)
+    queue = queue or make_queue(store)
+    app = FastAPI(title="VinylVerse", version="0.1.0",
+                  description="Upload a song, get a beat-synced ASCII-art vinyl clip.")
+    app.state.store, app.state.queue, app.state.settings = store, queue, settings
+
+    @app.get("/health")
+    def health():
+        return {"ok": True, "queue": queue.kind}
+
+    @app.post("/jobs", status_code=202)
+    async def create_job(
+        audio: UploadFile = File(..., description="MP3, WAV, M4A, FLAC or OGG, 15 s to 10 min"),
+        title: str = Form(""),
+        artist: str = Form(""),
+        hint: str = Form(""),
+        scene: str = Form("example:classic", description='"director" or "example:<name>"'),
+        model: str = Form("", description="director model as provider:model; empty = the server's default"),
+        lyrics_source: str = Form("auto"),
+        start: float | None = Form(None),
+        end: float | None = Form(None),
+        tempo_scale: float = Form(1),
+        scale: float = Form(1.0, description="frame size, 1 = 1080x1920; 0.5 for a quick preview"),
+    ):
+        options = _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale)
+        suffix = Path(audio.filename or "").suffix.lower()
+        if suffix not in ALLOWED_SUFFIXES:
+            raise HTTPException(400, f"unsupported file type {suffix or '(none)'}; use one of "
+                                     + ", ".join(sorted(ALLOWED_SUFFIXES)))
+        job = store.create({**options, "audio": f"input{suffix}", "filename": Path(audio.filename).name[:120]})
+        target = store.folder(job.id) / f"input{suffix}"
+        try:
+            await _save_upload(audio, target, settings.max_upload_mb * CHUNK)
+            seconds = probe_duration(target)
+            if seconds > MAX_SECONDS or seconds < MIN_SECONDS:
+                raise HTTPException(400, f"the song is {seconds:.0f} s; it must be {MIN_SECONDS:.0f} s to "
+                                         f"{MAX_SECONDS // 60} min")
+        except AudioError as exc:
+            store.delete(job.id)
+            raise HTTPException(400, str(exc)) from None
+        except HTTPException:
+            store.delete(job.id)
+            raise
+        queue.submit(job.id)
+        return store.get(job.id).as_dict()
+
+    return app
+
+
+def _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale) -> dict:
+    def bad(msg):
+        raise HTTPException(400, msg)
+
+    for name, value, limit in (("title", title, 120), ("artist", artist, 120), ("hint", hint, 200),
+                               ("model", model, 120)):
+        if len(value) > limit:
+            bad(f"{name} is longer than {limit} characters")
+    if scene != "director":
+        if not scene.startswith("example:") or scene.split(":", 1)[1] not in examples():
+            bad(f'scene must be "director" or one of ' + ", ".join(f'"example:{e}"' for e in examples()))
+    if model and ":" not in model:
+        bad("model must look like provider:model")
+    if lyrics_source not in LYRICS_SOURCES:
+        bad(f"lyrics_source must be one of {', '.join(LYRICS_SOURCES)}")
+    if tempo_scale not in (0.5, 1, 2):
+        bad("tempo_scale must be 0.5, 1 or 2")
+    if not 0.1 <= scale <= 1.0:
+        bad("scale must be between 0.1 and 1")
+    if start is not None and end is not None and end <= start:
+        bad("end must be after start")
+    return {"title": title.strip(), "artist": artist.strip(), "hint": hint.strip(), "scene": scene,
+            "model": model.strip(), "lyrics_source": lyrics_source, "start": start, "end": end,
+            "tempo_scale": tempo_scale, "scale": scale}
+
+
+async def _save_upload(upload: UploadFile, target: Path, limit: int) -> None:
+    size = 0
+    with target.open("wb") as f:
+        while chunk := await upload.read(CHUNK):
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, f"the file is larger than {limit // CHUNK} MB")
+            f.write(chunk)
