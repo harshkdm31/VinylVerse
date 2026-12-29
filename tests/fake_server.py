@@ -14,10 +14,18 @@ class FakeServer:
         server = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                server.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()},
+                                        "body": None})
+                self._respond()
+
             def do_POST(self):
                 length = int(self.headers.get("content-length", 0))
                 server.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()},
                                         "body": json.loads(self.rfile.read(length) or b"{}")})
+                self._respond()
+
+            def _respond(self):
                 status, body, headers = server.responses.pop(0)
                 payload = json.dumps(body).encode()
                 self.send_response(status)

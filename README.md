@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** the LLM director is in (first half of M3): a model reads the song and writes the scene, with checks, a sandboxed test render and retries. Next: comparing models and lyrics sources on a test set of songs.
+> **Status:** M3 tooling is complete: an LLM director with checks and retries, three lyrics sources, and a bake-off to choose the model and lyrics source on your own songs. Next is M4: the web app.
 
 ## How it works
 
@@ -20,6 +20,7 @@ All five steps exist. You can also skip step 3 and pick or write the scene scrip
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
+pip install -e ".[lyrics]"   # optional: Whisper transcription for lyrics
 ```
 
 Requires Python 3.10+, ffmpeg on your PATH, and the Cairo library (`libcairo2` on Debian/Ubuntu, `cairo` on Homebrew). Glyphs use the DejaVu Sans Mono font, which most Linux systems ship; install it if your system lacks it.
@@ -50,6 +51,15 @@ vinylverse examples                                     # list the bundled scene
 vinylverse check my_scene.py                            # check a script and see what each line does
 vinylverse check my_scene.py --timing out/timing.json   # ...with this song's real times
 vinylverse direct out/ --model openai:<model id>        # have an LLM write out/scene.py for an analysed song
+vinylverse lyrics out/ --source auto --title T --artist A  # find lyrics for the director (LRCLIB or Whisper)
+```
+
+Choose the director model and lyrics source by testing them on your own songs: see [docs/bakeoff.md](docs/bakeoff.md).
+
+```bash
+vinylverse bakeoff run audio/manifest.json --models anthropic:<id>,openai:<id> --lyrics-sources lrclib,whisper:small
+vinylverse bakeoff blind     # anonymous previews to rate 1-5
+vinylverse bakeoff score     # summary.md with the recommendation
 ```
 
 The bottom third of every frame is the code panel: the scene script types itself in, each line lighting up when its moment comes, with the tempo, bar and beat in the status bar. `clip.mp4` has the segment's audio; `clip_silent.mp4` is the same video without it, for adding the song from a platform's licensed library when posting.
@@ -157,6 +167,8 @@ src/vinylverse/
   examples/              bundled scene scripts
   panel.py               the code panel under the scene
   director/              the LLM director: providers, brief, prompt, sandbox, review, retry loop, cache
+  lyrics/                lyric lines and LRC, LRCLIB, Whisper, the lyrics stage
+  bakeoff/               test-set manifest, runner, lyrics scoring, blind rating, scoreboard
   clock.py               scene-side view of timing.json: beat phase, pulse, energy, drop
   video.py               frame loop, ffmpeg encoding, audio muxing
   audio/ingest.py        decode, validate and normalise uploads (ffmpeg)
@@ -195,6 +207,6 @@ Contribution rules:
 | M0 | Glyph renderer and the turntable room still (done) |
 | M1 | Audio analysis and a beat-reactive vinyl clip from an MP3 (done) |
 | M2 | Template library, scene language and the code panel (done) |
-| M3 | LLM director with sandboxed scene scripts (director done; model and lyrics bake-off next) |
+| M3 | LLM director with sandboxed scene scripts, and the model and lyrics bake-off (done; run it on your songs) |
 | M4 | Web app with a job queue |
 | M5 | Trending song and segment suggestions |

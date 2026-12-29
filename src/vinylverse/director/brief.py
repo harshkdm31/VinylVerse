@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 
 LYRICS_LIMIT = 1500  # characters sent to the model
+SUNG_LIMIT = 16  # timed lines listed for the clip
 BARS = " ▁▂▃▄▅▆▇█"
 
 
@@ -54,6 +55,14 @@ def make_brief(timing: dict, info: SongInfo) -> str:
     if per_bar:
         lines.append("Loudness per bar, left to right: " + "".join(BARS[min(8, int(e * 8.999))] for e in per_bar)
                      + f"  ({_arc(per_bar)})")
+
+    sung = timing.get("lyrics") or []
+    if sung:
+        lines.append("Sung during the clip (clip seconds; for timing moments to words, never to quote):")
+        for line in sung[:SUNG_LIMIT]:
+            lines.append(f"  {line['start']:6.2f} s  {line['text']}")
+        if len(sung) > SUNG_LIMIT:
+            lines.append(f"  ... and {len(sung) - SUNG_LIMIT} more lines")
 
     if info.hint:
         lines.append(f"Style the user asked for: {info.hint}")
