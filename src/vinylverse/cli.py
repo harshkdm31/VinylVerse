@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -319,6 +320,36 @@ def _cmd_bakeoff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _app_missing() -> int:
+    print('the web app needs its extra: pip install -e ".[app]"', file=sys.stderr)
+    return 2
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        from .app.api import Settings, create_app
+        from .app.queue import make_queue
+        from .app.store import JobStore
+    except ImportError:
+        return _app_missing()
+    settings = Settings(data_dir=Path(args.data))
+    queue = make_queue(JobStore(settings.data_dir), kind=args.queue, url=args.redis_url)
+    print(f"VinylVerse API on http://{args.host}:{args.port} (docs at /docs), {queue.kind} queue, data in {args.data}")
+    uvicorn.run(create_app(settings, queue), host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def _cmd_worker(args: argparse.Namespace) -> int:
+    try:
+        from .app.queue import run_worker
+    except ImportError:
+        return _app_missing()
+    run_worker(args.data, url=args.redis_url, burst=args.burst)
+    return 0
+
+
 def _add_director_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", help="director model as provider:model (default: $VINYLVERSE_MODEL)")
     p.add_argument("--title", help="song title, for the director")
@@ -408,6 +439,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     examples = sub.add_parser("examples", help="list the bundled scene scripts")
     examples.set_defaults(func=_cmd_examples)
+
+    serve = sub.add_parser("serve", help="run the web API (needs the app extra)")
+    serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--queue", choices=("local", "redis"), default=None,
+                       help="where jobs wait (default: redis if VINYLVERSE_REDIS_URL is set, else local)")
+    worker = sub.add_parser("worker", help="process jobs from the Redis queue (needs the app extra)")
+    worker.add_argument("--burst", action="store_true", help="stop once the queue is empty")
+    for p in (serve, worker):
+        p.add_argument("--data", default=os.environ.get("VINYLVERSE_DATA", "data"),
+                       help="folder for jobs and the job database (default ./data or VINYLVERSE_DATA)")
+        p.add_argument("--redis-url", default=None, help="Redis URL (default VINYLVERSE_REDIS_URL)")
+    serve.set_defaults(func=_cmd_serve)
+    worker.set_defaults(func=_cmd_worker)
     return parser
 
 
