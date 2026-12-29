@@ -1,0 +1,49 @@
+# The whole app on one machine:
+#   cp .env.example .env    # then fill in your keys; .env is never committed
+#   docker compose up --build
+# The UI is at http://127.0.0.1:8501 and the API at http://127.0.0.1:8000/docs.
+# More workers: docker compose up --scale worker=3
+
+x-app: &app
+  build: .
+  image: vinylverse:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    VINYLVERSE_DATA: /data
+    VINYLVERSE_REDIS_URL: redis://redis:6379/0
+  volumes:
+    - vinylverse-data:/data
+  restart: unless-stopped
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    command: ["vinylverse", "serve", "--host", "0.0.0.0", "--queue", "redis"]
+    ports:
+      - "127.0.0.1:8000:8000"   # this machine only; put a proxy with HTTPS in front to go public
+    depends_on: [redis]
+
+  worker:
+    <<: *app
+    command: ["vinylverse", "worker"]
+    depends_on: [redis]
+
+  ui:
+    <<: *app
+    command: ["vinylverse", "ui", "--host", "0.0.0.0", "--api", "http://api:8000"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on: [api]
+
+volumes:
+  vinylverse-data:
+  redis-data:

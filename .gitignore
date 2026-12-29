@@ -20,6 +20,9 @@ renders/
 *.jpeg
 !tests/golden/*.png
 
+# Job data from the web app
+/data/
+
 # Audio: test songs stay local
 /audio/
 *.mp3
@@ -31,6 +34,7 @@ renders/
 # Secrets
 .env
 .env.*
+!.env.example
 *.key
 
 # Editors and OS
