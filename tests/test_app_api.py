@@ -111,3 +111,31 @@ def test_status_list_and_delete(app_client, song_bytes):
 @pytest.mark.parametrize("job_id", ["nope", "..%2F..%2Fetc", "a.b"])
 def test_unknown_jobs_are_404(app_client, job_id):
     assert app_client[0].get(f"/jobs/{job_id}").status_code == 404
+
+
+def test_downloads_only_serve_named_outputs(app_client, song_bytes):
+    client, _, store = app_client
+    job = upload(client, song_bytes, title="Last Snow", artist="Ada", lyrics_source="none").json()
+    folder = store.folder(job["id"])
+    url = f"/jobs/{job['id']}/files"
+
+    r = client.get(f"{url}/clip.mp4")
+    assert r.status_code == 404 and "isn't ready yet" in r.json()["detail"]
+    (folder / "clip.mp4").write_bytes(b"mp4 bytes")
+    (folder / "scene.py").write_text("scene = Scene()\n")
+    r = client.get(f"{url}/clip.mp4?download=true")
+    assert r.status_code == 200 and r.content == b"mp4 bytes" and r.headers["content-type"] == "video/mp4"
+    assert 'filename="vinylverse-ada-last-snow.mp4"' in r.headers["content-disposition"]
+    r = client.get(f"{url}/scene.py")
+    assert r.headers["content-type"].startswith("text/plain") and "content-disposition" not in r.headers
+    for name in ("input.wav", "error.log", "..%2F..%2Fjobs.sqlite", "lyrics.txt"):
+        assert client.get(f"{url}/{name}").status_code == 404
+
+
+def test_download_names():
+    from vinylverse.app.api import _download_name
+    from vinylverse.app.store import Job
+
+    assert _download_name(Job("abc", options={"title": "Ünïcode! Song"}), "clip_silent.mp4") == \
+        "vinylverse-n-code-song-clip-silent.mp4"
+    assert _download_name(Job("abc123"), "preview.png") == "vinylverse-abc123-preview.png"

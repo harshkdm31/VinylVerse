@@ -3,6 +3,7 @@
   POST   /jobs               upload audio and options -> a queued job
   GET    /jobs               recent jobs, newest first
   GET    /jobs/{id}          one job: status, stage, progress, message, files ready
+  GET    /jobs/{id}/files/{name}   download an output (clip.mp4, preview.png, scene.py, ...)
   DELETE /jobs/{id}          remove a finished job and its files
   GET    /health             is the API up, and which queue it uses
 """
@@ -10,10 +11,12 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 
 from ..audio.ingest import ALLOWED_SUFFIXES, MAX_SECONDS, MIN_SECONDS, AudioError, probe_duration
 from ..scenes.scripted import EXAMPLES
@@ -22,6 +25,8 @@ from .queue import Queue, make_queue
 from .store import JobStore
 
 CHUNK = 1024 * 1024
+MEDIA_TYPES = {".mp4": "video/mp4", ".png": "image/png", ".py": "text/plain; charset=utf-8",
+               ".md": "text/markdown; charset=utf-8", ".json": "application/json"}
 LYRICS_SOURCES = ("none", "auto", "lrclib", "whisper:tiny", "whisper:base", "whisper:small")
 
 
@@ -91,6 +96,19 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
     def get_job(job_id: str):
         return view(job_id)
 
+    @app.get("/jobs/{job_id}/files/{name}")
+    def get_file(job_id: str, name: str, download: bool = False):
+        job = found(job_id)
+        if name not in OUTPUTS:  # only the named outputs, never the upload or anything else in the folder
+            raise HTTPException(404, "no such file")
+        path = store.folder(job.id) / name
+        if not path.is_file():
+            raise HTTPException(404, f"{name} isn't ready yet" if job.status in ("queued", "running")
+                                else f"this job has no {name}")
+        filename = _download_name(job, name) if download else None
+        return FileResponse(path, media_type=MEDIA_TYPES[path.suffix], filename=filename,
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
     @app.delete("/jobs/{job_id}", status_code=204)
     def delete_job(job_id: str):
         job = found(job_id)
@@ -109,6 +127,15 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
 
     app.state.found = found
     return app
+
+
+def _download_name(job, name: str) -> str:
+    """clip.mp4 of "Last Snow" by "Ada" downloads as vinylverse-ada-last-snow.mp4."""
+    words = " ".join(filter(None, (job.options.get("artist"), job.options.get("title"))))
+    slug = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")[:60] or job.id
+    stem, suffix = name.rsplit(".", 1)
+    extra = "" if stem == "clip" else f"-{stem.replace('_', '-')}"
+    return f"vinylverse-{slug}{extra}.{suffix}"
 
 
 def _view(store: JobStore, job) -> dict:
