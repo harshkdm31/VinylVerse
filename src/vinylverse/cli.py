@@ -350,6 +350,20 @@ def _cmd_worker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ui(args: argparse.Namespace) -> int:
+    try:
+        import streamlit  # noqa: F401
+    except ImportError:
+        return _app_missing()
+    import subprocess
+
+    ui = Path(__file__).parent / "app" / "ui.py"
+    env = {**os.environ, "VINYLVERSE_API_URL": args.api}
+    cmd = [sys.executable, "-m", "streamlit", "run", str(ui), "--server.address", args.host,
+           "--server.port", str(args.port), "--browser.gatherUsageStats", "false"]
+    return subprocess.call(cmd, env=env)
+
+
 def _add_director_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", help="director model as provider:model (default: $VINYLVERSE_MODEL)")
     p.add_argument("--title", help="song title, for the director")
@@ -452,6 +466,12 @@ def build_parser() -> argparse.ArgumentParser:
                        help="folder for jobs and the job database (default ./data or VINYLVERSE_DATA)")
         p.add_argument("--redis-url", default=None, help="Redis URL (default VINYLVERSE_REDIS_URL)")
     serve.set_defaults(func=_cmd_serve)
+    ui_cmd = sub.add_parser("ui", help="run the web UI (needs the app extra and a running API)")
+    ui_cmd.add_argument("--api", default=os.environ.get("VINYLVERSE_API_URL", "http://127.0.0.1:8000"),
+                        help="the API's address (default VINYLVERSE_API_URL or http://127.0.0.1:8000)")
+    ui_cmd.add_argument("--host", default="127.0.0.1")
+    ui_cmd.add_argument("--port", type=int, default=8501)
+    ui_cmd.set_defaults(func=_cmd_ui)
     worker.set_defaults(func=_cmd_worker)
     return parser
 

@@ -7,6 +7,7 @@
   GET    /jobs/{id}/files/{name}   download an output (clip.mp4, preview.png, scene.py, ...)
   DELETE /jobs/{id}          remove a finished job and its files
   GET    /health             is the API up, and which queue it uses
+  GET    /options            the choices a client can offer (scenes, lyrics sources, default model)
 
 With VINYLVERSE_API_TOKEN set, every endpoint but /health needs
 "Authorization: Bearer <token>". Without it, the API is open to anyone who
@@ -94,6 +95,11 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
     @app.get("/health")
     def health():
         return {"ok": True, "queue": queue.kind}
+
+    @app.get("/options")
+    def choices():
+        return {"examples": examples(), "lyrics_sources": list(LYRICS_SOURCES),
+                "default_model": os.environ.get("VINYLVERSE_MODEL", ""), "max_upload_mb": settings.max_upload_mb}
 
     @app.post("/jobs", status_code=202)
     async def create_job(
