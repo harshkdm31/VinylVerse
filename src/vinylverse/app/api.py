@@ -7,17 +7,22 @@
   GET    /jobs/{id}/files/{name}   download an output (clip.mp4, preview.png, scene.py, ...)
   DELETE /jobs/{id}          remove a finished job and its files
   GET    /health             is the API up, and which queue it uses
+
+With VINYLVERSE_API_TOKEN set, every endpoint but /health needs
+"Authorization: Bearer <token>". Without it, the API is open to anyone who
+can reach it, which is fine on 127.0.0.1 and nowhere else.
 """
 
 from __future__ import annotations
 
+import hmac
 import os
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from ..audio.ingest import ALLOWED_SUFFIXES, MAX_SECONDS, MIN_SECONDS, AudioError, probe_duration
@@ -33,12 +38,19 @@ MEDIA_TYPES = {".mp4": "video/mp4", ".png": "image/png", ".py": "text/plain; cha
 LYRICS_SOURCES = ("none", "auto", "lrclib", "whisper:tiny", "whisper:base", "whisper:small")
 
 
+def _env(name: str, default: str):
+    return field(default_factory=lambda: os.environ.get(name, default))
+
+
 @dataclass
 class Settings:
+    """Read from the environment when made, so a running process picks up what it was started with."""
+
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("VINYLVERSE_DATA", "data")))
-    max_upload_mb: int = int(os.environ.get("VINYLVERSE_MAX_UPLOAD_MB", "100"))
-    keep_days: float = float(os.environ.get("VINYLVERSE_KEEP_DAYS", "7"))  # 0 keeps jobs forever
-    max_waiting: int = int(os.environ.get("VINYLVERSE_MAX_WAITING", "20"))  # jobs queued at once
+    max_upload_mb: int = field(default_factory=lambda: int(os.environ.get("VINYLVERSE_MAX_UPLOAD_MB", "100")))
+    keep_days: float = field(default_factory=lambda: float(os.environ.get("VINYLVERSE_KEEP_DAYS", "7")))  # 0 = keep
+    max_waiting: int = field(default_factory=lambda: int(os.environ.get("VINYLVERSE_MAX_WAITING", "20")))
+    token: str = _env("VINYLVERSE_API_TOKEN", "")
 
 
 def examples() -> list[str]:
@@ -59,8 +71,24 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
         yield
         janitor.stop()
 
-    app = FastAPI(title="VinylVerse", version="0.1.0", lifespan=lifespan,
+    def check_token(request: Request) -> None:
+        if not settings.token or request.url.path == "/health":
+            return
+        given = request.headers.get("authorization", "")
+        scheme, _, value = given.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(value.strip().encode(), settings.token.encode()):
+            raise HTTPException(401, "missing or wrong API token", headers={"WWW-Authenticate": "Bearer"})
+
+    app = FastAPI(title="VinylVerse", version="0.1.0", lifespan=lifespan, dependencies=[Depends(check_token)],
                   description="Upload a song, get a beat-synced ASCII-art vinyl clip.")
+
+    @app.middleware("http")
+    async def safety_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
     app.state.store, app.state.queue, app.state.settings = store, queue, settings
 
     @app.get("/health")
