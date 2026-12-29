@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from ..scenes.scripted import EXAMPLES
 from .pipeline import OUTPUTS
 from .queue import Queue, make_queue
 from .store import JobStore
+from .upkeep import Janitor, fail_orphans
 
 CHUNK = 1024 * 1024
 MEDIA_TYPES = {".mp4": "video/mp4", ".png": "image/png", ".py": "text/plain; charset=utf-8",
@@ -35,6 +37,8 @@ LYRICS_SOURCES = ("none", "auto", "lrclib", "whisper:tiny", "whisper:base", "whi
 class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("VINYLVERSE_DATA", "data")))
     max_upload_mb: int = int(os.environ.get("VINYLVERSE_MAX_UPLOAD_MB", "100"))
+    keep_days: float = float(os.environ.get("VINYLVERSE_KEEP_DAYS", "7"))  # 0 keeps jobs forever
+    max_waiting: int = int(os.environ.get("VINYLVERSE_MAX_WAITING", "20"))  # jobs queued at once
 
 
 def examples() -> list[str]:
@@ -45,7 +49,17 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
     settings = settings or Settings()
     store = JobStore(settings.data_dir)
     queue = queue or make_queue(store)
-    app = FastAPI(title="VinylVerse", version="0.1.0",
+    if queue.kind == "local":
+        fail_orphans(store)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        janitor = Janitor(store, settings.keep_days)
+        janitor.start()
+        yield
+        janitor.stop()
+
+    app = FastAPI(title="VinylVerse", version="0.1.0", lifespan=lifespan,
                   description="Upload a song, get a beat-synced ASCII-art vinyl clip.")
     app.state.store, app.state.queue, app.state.settings = store, queue, settings
 
@@ -68,6 +82,7 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
         scale: float = Form(1.0, description="frame size, 1 = 1080x1920; 0.5 for a quick preview"),
     ):
         options = _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale)
+        room()
         suffix = Path(audio.filename or "").suffix.lower()
         if suffix not in ALLOWED_SUFFIXES:
             raise HTTPException(400, f"unsupported file type {suffix or '(none)'}; use one of "
@@ -103,6 +118,7 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
 
         The new job reuses this job's analysis, segment and lyrics, so it skips straight to the scene."""
         parent = found(job_id)
+        room()
         if parent.status in ("queued", "running"):
             raise HTTPException(409, f"the job is {parent.status}; wait for it to finish")
         if not (store.folder(parent.id) / "timing.json").is_file():
@@ -147,6 +163,11 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
         if job.status in ("queued", "running"):
             raise HTTPException(409, f"the job is {job.status}; delete it once it has finished")
         store.delete(job_id)
+
+    def room() -> None:
+        if store.count("queued") >= settings.max_waiting:
+            raise HTTPException(429, "too many jobs are waiting; try again in a few minutes",
+                                headers={"Retry-After": "60"})
 
     def found(job_id: str):
         job = store.get(job_id)
