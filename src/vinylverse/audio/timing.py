@@ -15,7 +15,7 @@ import numpy as np
 from .beats import BeatGrid, track_beats
 from .energy import EnergyCurves, energy_curves
 from .ingest import Audio, load
-from .segment import Segment, pick_segment, snap_segment
+from .segment import Anchor, Segment, pick_segment, snap_segment, start_at
 from .structure import Structure, analyse_structure
 
 SCHEMA_VERSION = 1
@@ -53,16 +53,22 @@ def build_timing(audio: Audio, grid: BeatGrid, structure: Structure, curves: Ene
 
 
 def analyse(path: str | Path, start: float | None = None, end: float | None = None,
-            tempo_scale: float = 1) -> tuple[dict, Audio]:
-    """Full audio stage: load, analyse, pick (or snap) the segment, build the sheet."""
+            tempo_scale: float = 1, anchors: list[Anchor] | None = None,
+            sound_start: float | None = None) -> tuple[dict, Audio]:
+    """Full audio stage: load, analyse, pick (or snap) the segment, build the sheet.
+
+    start/end choose the segment outright; sound_start opens it on a known moment (where a trending
+    sound starts); anchors (such as hook starts) steer the automatic choice."""
     audio = load(path)
     grid = track_beats(audio, tempo_scale=tempo_scale)
     curves = energy_curves(audio)
     structure = analyse_structure(audio, grid, curves)
     if start is not None or end is not None:
         seg = snap_segment(grid, audio.duration, start or 0.0, end if end is not None else audio.duration)
+    elif sound_start is not None:
+        seg = start_at(grid, audio.duration, sound_start, "trending sound starts")
     else:
-        seg = pick_segment(grid, structure, curves, audio.duration)
+        seg = pick_segment(grid, structure, curves, audio.duration, anchors)
     return build_timing(audio, grid, structure, curves, seg), audio.slice(seg.start, seg.end)
 
 
