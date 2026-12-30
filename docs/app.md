@@ -57,6 +57,7 @@ This starts Redis, the API, a worker and the UI with one shared data volume. The
 | `VINYLVERSE_API_URL` | `http://127.0.0.1:8000` | Where the UI finds the API |
 | `VINYLVERSE_MAX_UPLOAD_MB` | `100` | Largest upload |
 | `VINYLVERSE_MAX_WAITING` | `20` | Jobs allowed to wait at once; more get 429 |
+| `VINYLVERSE_CHARTS` | `apple:us,deezer:0` | Charts merged into the trending list (see [discovery.md](discovery.md)) |
 | `VINYLVERSE_KEEP_DAYS` | `7` | Finished jobs and their files are removed after this; `0` keeps them |
 
 Provider keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`) work as in [director.md](director.md). Workers need them, since workers are what call the model.
@@ -65,12 +66,13 @@ Provider keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`) work as
 
 | Call | What it does |
 | --- | --- |
-| `POST /jobs` | Upload `audio` with form fields `title`, `artist`, `hint`, `scene` (`director` or `example:<name>`), `model`, `lyrics_source`, `start`, `end`, `tempo_scale`, `scale`. Returns the queued job (202). |
+| `POST /jobs` | Upload `audio` with form fields `title`, `artist`, `hint`, `scene` (`director` or `example:<name>`), `model`, `lyrics_source`, `start`, `end`, `tempo_scale`, `scale`, `segment` (`auto` or `hook`) and `sound_start` (`0:42`). Returns the queued job (202). |
 | `GET /jobs/{id}` | Status (`queued`, `running`, `done`, `failed`), stage, progress from 0 to 1, latest message, error, and the files ready so far |
 | `GET /jobs` | Recent jobs, newest first, and how many are waiting |
 | `GET /jobs/{id}/files/{name}` | `clip.mp4`, `clip_silent.mp4`, `preview.png`, `scene.py`, `plan.md`, `timing.json` or `director.json`. Add `?download=true` to get a file named after the song. |
 | `POST /jobs/{id}/again` | A new job from the same song and segment, skipping the analysis. With no fields it asks the director for a fresh scene. Change `scene`, `model`, `hint`, `title`, `artist` or `scale` to tweak it. |
 | `DELETE /jobs/{id}` | Remove a finished job and its files |
+| `GET /trending` | Songs trending now on live charts, cached for six hours. `?limit=` sets how many; `?refresh=true` asks the charts again (at most every ten minutes). |
 | `GET /options` | The bundled scenes, lyrics sources and the server's default model |
 | `GET /health` | Whether the API is up, and which queue it uses |
 

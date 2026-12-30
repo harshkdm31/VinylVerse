@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** M4 is complete: a web app with a job queue, on top of the LLM director, lyrics sources and bake-off from M3. Next is M5: trending song and segment suggestions.
+> **Status:** all six milestones are built: the renderer, audio analysis, scene language, LLM director with its bake-off, the web app, and song discovery (trending songs and trend-based segments).
 
 ## How it works
 
@@ -60,6 +60,14 @@ vinylverse check my_scene.py                            # check a script and see
 vinylverse check my_scene.py --timing out/timing.json   # ...with this song's real times
 vinylverse direct out/ --model openai:<model id>        # have an LLM write out/scene.py for an analysed song
 vinylverse lyrics out/ --source auto --title T --artist A  # find lyrics for the director (LRCLIB or Whisper)
+```
+
+Find songs worth a clip, and start the clip on the part that trends (see [docs/discovery.md](docs/discovery.md)):
+
+```bash
+vinylverse trending                                     # songs trending now on live charts
+vinylverse clip song.mp3 -o out/ --segment hook --title "Song" --artist "Artist"   # open on the chorus
+vinylverse clip song.mp3 -o out/ --sound-start 0:42     # open where a trending sound starts
 ```
 
 Choose the director model and lyrics source by testing them on your own songs: see [docs/bakeoff.md](docs/bakeoff.md).
@@ -217,4 +225,4 @@ Contribution rules:
 | M2 | Template library, scene language and the code panel (done) |
 | M3 | LLM director with sandboxed scene scripts, and the model and lyrics bake-off (done; run it on your songs) |
 | M4 | Web app with a job queue (done) |
-| M5 | Trending song and segment suggestions |
+| M5 | Trending song and segment suggestions (done) |
