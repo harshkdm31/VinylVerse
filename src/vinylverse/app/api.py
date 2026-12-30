@@ -7,6 +7,7 @@
   GET    /jobs/{id}/files/{name}   download an output (clip.mp4, preview.png, scene.py, ...)
   DELETE /jobs/{id}          remove a finished job and its files
   GET    /health             is the API up, and which queue it uses
+  GET    /trending           songs trending now on live charts (cached for six hours)
   GET    /options            the choices a client can offer (scenes, lyrics sources, default model)
 
 With VINYLVERSE_API_TOKEN set, every endpoint but /health needs
@@ -19,6 +20,8 @@ from __future__ import annotations
 import hmac
 import os
 import re
+import threading
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +31,9 @@ from fastapi.responses import FileResponse
 
 from ..audio.ingest import ALLOWED_SUFFIXES, MAX_SECONDS, MIN_SECONDS, AudioError, probe_duration
 from ..scenes.scripted import EXAMPLES
+from ..discover.charts import ChartError
 from ..discover.segment import SEGMENT_MODES, parse_clock
+from ..discover.trending import TrendingCache, charts_from_env
 from .pipeline import OUTPUTS
 from .queue import Queue, make_queue
 from .store import JobStore
@@ -53,6 +58,7 @@ class Settings:
     keep_days: float = field(default_factory=lambda: float(os.environ.get("VINYLVERSE_KEEP_DAYS", "7")))  # 0 = keep
     max_waiting: int = field(default_factory=lambda: int(os.environ.get("VINYLVERSE_MAX_WAITING", "20")))
     token: str = _env("VINYLVERSE_API_TOKEN", "")
+    charts: tuple = field(default_factory=charts_from_env)
 
 
 def examples() -> list[str]:
@@ -96,6 +102,23 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
     @app.get("/health")
     def health():
         return {"ok": True, "queue": queue.kind}
+
+    trending = TrendingCache(settings.data_dir / "trending.json", settings.charts)
+    trending_lock = threading.Lock()
+    last_refresh = [0.0]
+
+    @app.get("/trending")
+    def trending_now(limit: int = Query(25, ge=1, le=100), refresh: bool = False):
+        """Songs trending now, merged from live charts. Upload one you own to make a clip of its hook."""
+        with trending_lock:  # one chart fetch at a time; others wait for its result
+            force = refresh and time.time() - last_refresh[0] > 600  # at most one forced refresh per 10 min
+            try:
+                found = trending.get(refresh=force)
+            except ChartError as exc:
+                raise HTTPException(503, f"the charts can't be read right now: {exc}") from None
+            if force:
+                last_refresh[0] = time.time()
+        return found.as_dict(limit)
 
     @app.get("/options")
     def choices():
