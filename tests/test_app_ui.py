@@ -37,6 +37,10 @@ class FakeApi:
         return {"examples": ["bloom", "classic"], "lyrics_sources": ["none", "auto"], "default_model": "",
                 "max_upload_mb": 100}
 
+    def trending(self, limit=25):
+        return {"updated": 1767000000, "charts": ["apple:us"], "errors": {}, "stale": False,
+                "songs": [{"title": "Last Snow", "artist": "Ada"}, {"title": "Neon", "artist": "Cy"}]}
+
     def jobs(self, limit=20):
         return {"jobs": [self._job] if self._job else [], "queued": 0}
 
@@ -92,3 +96,22 @@ def test_ui_shows_a_finished_job():
 def test_ui_shows_a_failure():
     at = run(FakeApi(job("failed", stage="scene", error="no director model set")), job_id="abc123")
     assert "failed at \"Choosing the scene\": no director model set" in at.error[0].value
+
+
+def test_picking_a_trending_song_fills_the_form():
+    at = run(FakeApi())
+    use = [b for b in at.button if b.label == "Use"]
+    assert len(use) == 2
+    use[1].click().run()
+    assert at.text_input(key="form_title").value == "Neon" and at.text_input(key="form_artist").value == "Cy"
+    assert at.radio(key="form_segment").value == "hook"
+
+
+def test_charts_down_still_shows_the_form():
+    class NoCharts(FakeApi):
+        def trending(self, limit=25):
+            raise ApiError(503, "the charts can't be read right now")
+
+    at = run(NoCharts())
+    assert not at.exception and any("can't be read" in c.value for c in at.caption)
+    assert at.text_input(key="form_title").value == ""

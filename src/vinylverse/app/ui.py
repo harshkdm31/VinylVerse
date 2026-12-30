@@ -51,14 +51,40 @@ def sidebar(api: Client) -> None:
                 st.rerun()
 
 
+SEGMENTS = {"auto": "Best part of the audio (loudest stretch or drop)",
+            "hook": "The chorus, found from the song's synced lyrics"}
+
+
+def trending_now(api: Client) -> None:
+    """Songs trending on live charts; picking one fills in the form. The user still uploads their own copy."""
+    with st.expander("Trending now", expanded=False):
+        try:
+            data = api.trending(20)
+        except ApiError as exc:
+            st.caption(f"The charts can't be read right now ({exc}).")
+            return
+        when = datetime.fromtimestamp(data["updated"]).strftime("%d %b %H:%M")
+        st.caption(f"From {', '.join(data['charts'])}, updated {when}" + (" (an older list)" if data["stale"] else "")
+                   + ". Pick one, then upload a copy you own.")
+        for i, song in enumerate(data["songs"]):
+            c1, c2 = st.columns([5, 1])
+            c1.markdown(f"**{i + 1}. {song['title']}** · {song['artist']}")
+            if c2.button("Use", key=f"t{i}", width="stretch"):
+                st.session_state.update(form_title=song["title"], form_artist=song["artist"], form_segment="hook")
+                st.rerun()
+
+
 def new_clip(api: Client, choices: dict) -> None:
     st.subheader("Make a clip")
+    trending_now(api)
     with st.form("new"):
         song = st.file_uploader("Song", type=["mp3", "wav", "m4a", "flac", "ogg"],
                                 help=f"15 s to 10 min, up to {choices['max_upload_mb']} MB")
         c1, c2 = st.columns(2)
-        title = c1.text_input("Title", max_chars=120)
-        artist = c2.text_input("Artist", max_chars=120)
+        title = c1.text_input("Title", max_chars=120, key="form_title")
+        artist = c2.text_input("Artist", max_chars=120, key="form_artist")
+        segment = st.radio("Segment", list(SEGMENTS), format_func=SEGMENTS.get, key="form_segment",
+                           help="The chorus is what usually trends; it needs the title and artist")
         scenes = ["Director (an LLM writes the scene)"] + [f"Example: {e}" for e in choices["examples"]]
         scene = st.selectbox("Scene", scenes)
         model = st.text_input("Director model", value=choices["default_model"], placeholder="anthropic:model-name",
@@ -71,6 +97,8 @@ def new_clip(api: Client, choices: dict) -> None:
             start = c1.number_input("Start (s)", min_value=0.0, value=None, step=1.0)
             end = c2.number_input("End (s)", min_value=0.0, value=None, step=1.0)
             tempo = c3.selectbox("Tempo", ["as detected", "half", "double"])
+            sound_start = st.text_input("Trending sound starts at", placeholder="0:42",
+                                        help="If you know where the trending sound begins, the clip starts there")
             quick = st.checkbox("Quick preview (half size, renders about 4x faster)")
         go = st.form_submit_button("Make the clip", type="primary")
     if not go:
@@ -79,6 +107,7 @@ def new_clip(api: Client, choices: dict) -> None:
         st.error("Choose a song first.")
         return
     fields = dict(title=title, artist=artist, hint=hint, lyrics_source=lyrics, start=start, end=end,
+                  segment=segment, sound_start=sound_start.strip(),
                   scene="director" if scene.startswith("Director") else "example:" + scene.split(": ", 1)[1],
                   model=model if scene.startswith("Director") else "",
                   tempo_scale={"as detected": 1, "half": 0.5, "double": 2}[tempo], scale=0.5 if quick else 1.0)

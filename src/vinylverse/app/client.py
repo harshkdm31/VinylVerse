@@ -40,6 +40,9 @@ class Client:
     def options(self) -> dict:
         return self._call("GET", "/options").json()
 
+    def trending(self, limit: int = 25) -> dict:
+        return self._call("GET", "/trending", params={"limit": limit}).json()
+
     def create(self, filename: str, data: bytes, **fields) -> dict:
         form = {k: str(v) for k, v in fields.items() if v not in (None, "")}
         return self._call("POST", "/jobs", files={"audio": (filename, data)}, data=form).json()
