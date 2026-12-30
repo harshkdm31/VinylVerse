@@ -45,3 +45,31 @@ def test_worker_cannot_write_big_files(tmp_path):
     proc = subprocess.run([sys.executable, "-c", code], preexec_fn=sandbox._limits(5), capture_output=True)
     assert proc.returncode != 0
     assert not target.exists() or target.stat().st_size <= sandbox.FILE_SIZE
+
+
+def test_maths_libraries_run_single_threaded(monkeypatch):
+    import vinylverse.director.sandbox as sandbox
+
+    seen = {}
+    real = sandbox.subprocess.run
+
+    def spy(cmd, **kw):
+        seen.update(kw["env"])
+        seen["cmd"] = cmd
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(sandbox.subprocess, "run", spy)
+    assert run_test_render(example("classic"), SHEET).ok
+    assert seen["OPENBLAS_NUM_THREADS"] == seen["OMP_NUM_THREADS"] == "1"
+    assert "faulthandler" in seen["cmd"]
+
+
+def test_a_crash_is_reported_as_a_renderer_problem(monkeypatch):
+    import sys
+
+    import vinylverse.director.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "command",
+                        lambda: [sys.executable, "-X", "faulthandler", "-c", "import ctypes; ctypes.string_at(0)"])
+    check = run_test_render(example("classic"), SHEET)
+    assert not check.ok and "crashed (SIGSEGV)" in check.problems[0] and "not the script's" in check.problems[0]

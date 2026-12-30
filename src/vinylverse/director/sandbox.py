@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TIMEOUT = 60.0  # seconds for the whole test render
-MEMORY = 2 * 1024 ** 3  # bytes of address space
+MEMORY = 3 * 1024 ** 3  # bytes of address space
+# Maths libraries start a worker thread per CPU core and reserve memory for each. On a machine with many
+# cores that alone can pass the memory cap, and they crash (signal 11) instead of raising MemoryError.
+# A test render of a few small frames needs one thread.
+ONE_THREAD = {name: "1" for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
+                                     "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")}
 FILE_SIZE = 8 * 1024 ** 2  # bytes; libraries need small temporary files, nothing needs big ones
 SCALE = 0.25
 
@@ -50,12 +56,12 @@ def sample_times(timing: dict) -> list[float]:
 def test_render(script: str, timing: dict, timeout: float = TIMEOUT) -> RenderCheck:
     job = json.dumps({"script": script, "timing": timing, "times": sample_times(timing), "scale": SCALE})
     package_root = str(Path(__file__).resolve().parents[2])  # the folder that holds vinylverse/
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", **ONE_THREAD,
                PYTHONPATH=os.pathsep.join(filter(None, [package_root, os.environ.get("PYTHONPATH", "")])))
     start = time.perf_counter()
     try:
         with tempfile.TemporaryDirectory(prefix="vinylverse-sandbox-") as workdir:
-            proc = subprocess.run([sys.executable, "-m", "vinylverse.director.sandbox"], input=job.encode(),
+            proc = subprocess.run(command(), input=job.encode(),
                                   capture_output=True, timeout=timeout, cwd=workdir,
                                   env=dict(env, TMPDIR=workdir, HOME=workdir), preexec_fn=_limits(timeout))
     except subprocess.TimeoutExpired:
@@ -63,16 +69,32 @@ def test_render(script: str, timing: dict, timeout: float = TIMEOUT) -> RenderCh
                            seconds=time.perf_counter() - start)
     seconds = time.perf_counter() - start
     if proc.returncode != 0:
-        err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
-        last = err[-1] if err else f"exit code {proc.returncode}"
-        if "MemoryError" in last or proc.returncode in (-9, 137):
-            last = "the test render ran out of memory; simplify the scene"
-        return RenderCheck(False, [f"the test render failed: {last}"], seconds=seconds)
+        return RenderCheck(False, [_failure(proc.returncode, proc.stderr.decode("utf-8", "replace"))],
+                           seconds=seconds)
     try:
         result = json.loads(proc.stdout.decode("utf-8"))
     except json.JSONDecodeError:
         return RenderCheck(False, ["the test render returned nothing readable"], seconds=seconds)
     return RenderCheck(result["ok"], result["problems"], result["frames"], seconds)
+
+
+def command() -> list[str]:
+    """The child process; faulthandler makes a hard crash print where it happened."""
+    return [sys.executable, "-X", "faulthandler", "-m", "vinylverse.director.sandbox"]
+
+
+def _failure(code: int, stderr: str) -> str:
+    lines = stderr.strip().splitlines()
+    if "MemoryError" in stderr or code in (-signal.SIGKILL, 137):
+        return "the test render ran out of memory; simplify the scene"
+    if code < 0:  # killed by a signal: a crash in a library, not a mistake in the script
+        try:
+            name = signal.Signals(-code).name
+        except ValueError:
+            name = f"signal {-code}"
+        where = next((l.strip() for l in lines if l.strip().startswith('File "')), "")
+        return f"the test render crashed ({name}){f' in {where}' if where else ''}; this is a renderer problem, not the script's"
+    return f"the test render failed: {lines[-1] if lines else f'exit code {code}'}"
 
 
 def _limits(timeout: float):
