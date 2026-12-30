@@ -2,7 +2,7 @@
 
 Upload a song, get a reel: an AI choreographs its chorus or drop into a beat-synced ASCII-art scene playing on a spinning vinyl.
 
-> **Status:** M3 tooling is complete: an LLM director with checks and retries, three lyrics sources, and a bake-off to choose the model and lyrics source on your own songs. Next is M4: the web app.
+> **Status:** M4 is complete: a web app with a job queue, on top of the LLM director, lyrics sources and bake-off from M3. Next is M5: trending song and segment suggestions.
 
 ## How it works
 
@@ -21,13 +21,21 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 pip install -e ".[lyrics]"   # optional: Whisper transcription for lyrics
+pip install -e ".[app]"      # optional: the web app
 ```
 
 Requires Python 3.10+, ffmpeg on your PATH, and the Cairo library (`libcairo2` on Debian/Ubuntu, `cairo` on Homebrew). Glyphs use the DejaVu Sans Mono font, which most Linux systems ship; install it if your system lacks it.
 
 ## Usage
 
-Turn a song into a clip, with an LLM writing the scene (see [docs/director.md](docs/director.md) for setup):
+Run the web app and use it in your browser (see [docs/app.md](docs/app.md), which also covers Docker Compose):
+
+```bash
+vinylverse serve      # API on http://127.0.0.1:8000
+vinylverse ui         # UI on http://127.0.0.1:8501
+```
+
+Or use the command line. Turn a song into a clip, with an LLM writing the scene (see [docs/director.md](docs/director.md) for setup):
 
 ```bash
 export ANTHROPIC_API_KEY=...     # or OPENAI_API_KEY=...
@@ -197,7 +205,7 @@ The golden test fails on any visual change. If the change is intended, regenerat
 Contribution rules:
 
 - One logical change per commit; code runs and tests pass after every commit.
-- Commit messages start with `feat:`, `fix:`, `refactor:`, `test:`, `docs:` or `chore:`.
+- Commit messages start with `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `build:` or `chore:`.
 - Never commit renders, audio or secrets; `.gitignore` covers them.
 
 ## Roadmap
@@ -208,5 +216,5 @@ Contribution rules:
 | M1 | Audio analysis and a beat-reactive vinyl clip from an MP3 (done) |
 | M2 | Template library, scene language and the code panel (done) |
 | M3 | LLM director with sandboxed scene scripts, and the model and lyrics bake-off (done; run it on your songs) |
-| M4 | Web app with a job queue |
+| M4 | Web app with a job queue (done) |
 | M5 | Trending song and segment suggestions |
