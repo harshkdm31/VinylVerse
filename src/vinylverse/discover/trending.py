@@ -9,6 +9,7 @@ the same song from two charts becomes one entry.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import unicodedata
@@ -18,6 +19,12 @@ from pathlib import Path
 from .charts import ChartError, ChartSong, fetch_chart
 
 DEFAULT_CHARTS = ("apple:us", "deezer:0")
+
+
+def charts_from_env() -> tuple[str, ...]:
+    """VINYLVERSE_CHARTS, e.g. "apple:in,deezer:0", or the defaults."""
+    raw = os.environ.get("VINYLVERSE_CHARTS", "")
+    return tuple(c.strip() for c in raw.split(",") if c.strip()) or DEFAULT_CHARTS
 TTL = 6 * 3600  # charts change daily; a few hours is fresh enough
 _EXTRA = re.compile(r"\s*([(\[](feat|ft|with|prod)\.?\s[^)\]]*[)\]]|-\s*(remaster|radio edit|single version|"
                     r"original mix|from\s).*)$", re.I)
@@ -89,7 +96,7 @@ class Trending:
 class TrendingCache:
     """The merged list, kept in a JSON file and refreshed when older than ttl."""
 
-    def __init__(self, path: str | Path, charts=DEFAULT_CHARTS, ttl: float = TTL, fetch=fetch_chart):
+    def __init__(self, path: str | Path, charts=DEFAULT_CHARTS, ttl: float = TTL, fetch=None):
         self.path, self.charts, self.ttl, self.fetch = Path(path), tuple(charts), ttl, fetch
 
     def get(self, refresh: bool = False) -> Trending:
@@ -100,7 +107,7 @@ class TrendingCache:
         if fresh.songs:
             self._save(fresh)
             return fresh
-        if cached:  # every chart failed: an older list is better than none
+        if cached and cached.charts == list(self.charts):  # every chart failed: an older list beats none
             cached.errors, cached.stale = fresh.errors, True
             return cached
         raise ChartError("no chart could be read: " + "; ".join(f"{c}: {e}" for c, e in fresh.errors.items()))
@@ -109,7 +116,7 @@ class TrendingCache:
         found, errors = {}, {}
         for chart in self.charts:
             try:
-                found[chart] = self.fetch(chart)
+                found[chart] = (self.fetch or fetch_chart)(chart)
             except ChartError as exc:
                 errors[chart] = str(exc)
         return Trending(merge(found), time.time(), list(self.charts), errors)

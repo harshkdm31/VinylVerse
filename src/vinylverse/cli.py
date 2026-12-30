@@ -347,6 +347,35 @@ def _cmd_bakeoff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_trending(args: argparse.Namespace) -> int:
+    import json as _json
+
+    from .discover.charts import ChartError
+    from .discover.trending import TrendingCache, charts_from_env
+
+    charts = tuple(c.strip() for c in args.charts.split(",") if c.strip()) if args.charts else charts_from_env()
+    default = Path(os.environ["VINYLVERSE_DATA"]) if os.environ.get("VINYLVERSE_DATA") else \
+        Path.home() / ".cache" / "vinylverse"
+    cache = TrendingCache(Path(args.cache) if args.cache else default / "trending.json", charts)
+    try:
+        trending = cache.get(refresh=args.refresh)
+    except ChartError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(_json.dumps(trending.as_dict(args.limit), indent=1))
+        return 0
+    when = time.strftime("%d %b %H:%M", time.localtime(trending.updated))
+    print(f"Trending on {', '.join(trending.charts)} (updated {when}{', old list: charts unreachable' if trending.stale else ''})")
+    for chart, why in trending.errors.items():
+        print(f"  ({chart} couldn't be read: {why})")
+    for i, song in enumerate(trending.songs[:args.limit], 1):
+        ranks = ", ".join(f"#{r} {c}" for c, r in song.charts.items())
+        print(f"{i:3}. {song.title} - {song.artist}   [{ranks}]")
+    print("Upload a song you own and use --segment hook to start the clip on its chorus.")
+    return 0
+
+
 def _app_missing() -> int:
     print('the web app needs its extra: pip install -e ".[app]"', file=sys.stderr)
     return 2
@@ -484,6 +513,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     examples = sub.add_parser("examples", help="list the bundled scene scripts")
     examples.set_defaults(func=_cmd_examples)
+
+    trend = sub.add_parser("trending", help="list songs trending now on live charts")
+    trend.add_argument("--charts", help="charts to merge, e.g. apple:in,deezer:0 (default VINYLVERSE_CHARTS or "
+                                        "apple:us,deezer:0)")
+    trend.add_argument("-n", "--limit", type=int, default=20, help="how many songs to show (default 20)")
+    trend.add_argument("--refresh", action="store_true", help="ask the charts again even if the list is fresh")
+    trend.add_argument("--json", action="store_true", help="print the list as JSON")
+    trend.add_argument("--cache", help="where to keep the list (default VINYLVERSE_DATA or ~/.cache/vinylverse)")
+    trend.set_defaults(func=_cmd_trending)
 
     serve = sub.add_parser("serve", help="run the web API (needs the app extra)")
     serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)")
