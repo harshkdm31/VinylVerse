@@ -81,3 +81,29 @@ def test_director_needs_a_model(tmp_path, song, monkeypatch):
     job = new_job(store, song, scene="director")
     run_job(store, job.id)
     assert "no director model set" in store.get(job.id).error
+
+
+def test_hook_and_sound_start_jobs(tmp_path, song, monkeypatch):
+    from synth import make_song  # same song as the fixture
+    from vinylverse.lyrics import lrclib
+    from vinylverse.lyrics.lines import LyricLine
+    from vinylverse.lyrics.lrclib import Lyrics
+
+    s = make_song(bpm=124, seed=11)
+    verse = s.section_starts[1]
+    chorus = ["the snow keeps falling down", "falling over me tonight"]
+    lines = [LyricLine(t + k * 2, t + k * 2 + 2, c) for t in (verse + 0.3, s.section_starts[4] + 0.3)
+             for k, c in enumerate(chorus)]
+    monkeypatch.setattr(lrclib, "fetch", lambda t, a, duration=None: Lyrics("lrclib", lines))
+    store = JobStore(tmp_path)
+    job = new_job(store, song, scene="example:classic", segment="hook", title="Snow", artist="Ada",
+                  lyrics_source="none")
+    run_job(store, job.id)
+    seg = json.loads((store.folder(job.id) / "timing.json").read_text())["segment"]
+    assert store.get(job.id).status == "done" and seg["reason"].startswith("lyrics hook")
+
+    drop = s.section_starts[3]
+    job = new_job(store, song, scene="example:classic", sound_start=drop + 0.5, lyrics_source="none")
+    run_job(store, job.id)
+    seg = json.loads((store.folder(job.id) / "timing.json").read_text())["segment"]
+    assert abs(seg["start"] - drop) < 0.06 and seg["reason"].startswith("trending sound starts")

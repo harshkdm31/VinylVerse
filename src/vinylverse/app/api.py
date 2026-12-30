@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse
 
 from ..audio.ingest import ALLOWED_SUFFIXES, MAX_SECONDS, MIN_SECONDS, AudioError, probe_duration
 from ..scenes.scripted import EXAMPLES
+from ..discover.segment import SEGMENT_MODES, parse_clock
 from .pipeline import OUTPUTS
 from .queue import Queue, make_queue
 from .store import JobStore
@@ -98,7 +99,7 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
 
     @app.get("/options")
     def choices():
-        return {"examples": examples(), "lyrics_sources": list(LYRICS_SOURCES),
+        return {"examples": examples(), "lyrics_sources": list(LYRICS_SOURCES), "segments": list(SEGMENT_MODES),
                 "default_model": os.environ.get("VINYLVERSE_MODEL", ""), "max_upload_mb": settings.max_upload_mb}
 
     @app.post("/jobs", status_code=202)
@@ -114,8 +115,12 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
         end: float | None = Form(None),
         tempo_scale: float = Form(1),
         scale: float = Form(1.0, description="frame size, 1 = 1080x1920; 0.5 for a quick preview"),
+        segment: str = Form("auto", description='"auto" (loudest part or drop) or "hook" (the chorus, from the '
+                                                 'synced lyrics; needs title and artist)'),
+        sound_start: str = Form("", description="where a trending sound starts (42 or 0:42); opens the segment there"),
     ):
-        options = _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale)
+        options = _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale,
+                           segment, sound_start)
         room()
         suffix = Path(audio.filename or "").suffix.lower()
         if suffix not in ALLOWED_SUFFIXES:
@@ -164,7 +169,8 @@ def create_app(settings: Settings | None = None, queue: Queue | None = None) -> 
         options = _options(merged.get("title", ""), merged.get("artist", ""), merged.get("hint", ""),
                            merged.get("scene", "example:classic"), merged.get("model", ""),
                            old.get("lyrics_source", "none"), old.get("start"), old.get("end"),
-                           old.get("tempo_scale", 1), merged.get("scale", 1.0))
+                           old.get("tempo_scale", 1), merged.get("scale", 1.0), old.get("segment", "auto"),
+                           old.get("sound_start"))
         child = store.create({**options, "audio": old.get("audio"), "filename": old.get("filename", ""),
                               "redirect": True}, parent=parent.id)
         queue.submit(child.id)
@@ -233,9 +239,20 @@ def _view(store: JobStore, job) -> dict:
     return data
 
 
-def _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale) -> dict:
+def _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo_scale, scale,
+             segment="auto", sound_start=None) -> dict:
     def bad(msg):
         raise HTTPException(400, msg)
+
+    if segment not in SEGMENT_MODES:
+        bad(f"segment must be one of {', '.join(SEGMENT_MODES)}")
+    if sound_start not in (None, ""):
+        try:
+            sound_start = parse_clock(sound_start)
+        except ValueError as exc:
+            bad(f"sound_start: {exc}")
+    else:
+        sound_start = None
 
     for name, value, limit in (("title", title, 120), ("artist", artist, 120), ("hint", hint, 200),
                                ("model", model, 120)):
@@ -256,7 +273,7 @@ def _options(title, artist, hint, scene, model, lyrics_source, start, end, tempo
         bad("end must be after start")
     return {"title": title.strip(), "artist": artist.strip(), "hint": hint.strip(), "scene": scene,
             "model": model.strip(), "lyrics_source": lyrics_source, "start": start, "end": end,
-            "tempo_scale": tempo_scale, "scale": scale}
+            "tempo_scale": tempo_scale, "scale": scale, "segment": segment, "sound_start": sound_start}
 
 
 async def _save_upload(upload: UploadFile, target: Path, limit: int) -> None:

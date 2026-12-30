@@ -45,7 +45,7 @@ def run_job(store: JobStore, job_id: str, connect: Callable | None = None) -> No
     try:
         opts = job.options
         at("analyse", 0, "analysing the song")
-        timing = _analyse(store, job, folder)
+        timing = _analyse(store, job, folder, lambda msg: at("analyse", 0.1, msg))
         seg = timing["segment"]
         at("analyse", 1, f"{timing['bpm']:.0f} BPM, segment {seg['start']:.1f}-{seg['end']:.1f} s ({seg['reason']})")
 
@@ -67,7 +67,7 @@ def run_job(store: JobStore, job_id: str, connect: Callable | None = None) -> No
                      finished=time.time())
 
 
-def _analyse(store: JobStore, job, folder: Path) -> dict:
+def _analyse(store: JobStore, job, folder: Path, say: Callable[[str], None] = lambda m: None) -> dict:
     opts = job.options
     if job.parent:  # a regenerate or tweak reuses the parent's analysis and lyrics
         source = store.folder(job.parent)
@@ -83,13 +83,31 @@ def _analyse(store: JobStore, job, folder: Path) -> dict:
 
     audio = folder / opts["audio"]
     try:
+        steer = _steering(audio, opts, say)
         timing, segment = analyse(audio, start=opts.get("start"), end=opts.get("end"),
-                                  tempo_scale=opts.get("tempo_scale", 1))
+                                  tempo_scale=opts.get("tempo_scale", 1), **steer)
     except (AudioError, ValueError) as exc:
         raise JobFailed(str(exc)) from None
     write_timing(timing, folder / "timing.json")
     sf.write(str(folder / "segment.wav"), segment.samples, segment.sr)
     return timing
+
+
+def _steering(audio: Path, opts: dict, say: Callable[[str], None]) -> dict:
+    """Segment options for a known trending sound start, or for the hook from the synced lyrics."""
+    if opts.get("start") is not None or opts.get("end") is not None:
+        return {}
+    if opts.get("sound_start") is not None:
+        return {"sound_start": float(opts["sound_start"])}
+    if opts.get("segment") != "hook":
+        return {}
+    from ..audio.ingest import probe_duration
+    from ..discover.segment import hook_anchors
+
+    say("looking for the hook in the synced lyrics")
+    found = hook_anchors(opts.get("title", ""), opts.get("artist", ""), probe_duration(audio))
+    say(found.note)
+    return {"anchors": found.anchors}
 
 
 def _lyrics(folder: Path, opts: dict) -> None:

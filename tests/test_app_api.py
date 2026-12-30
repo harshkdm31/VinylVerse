@@ -163,3 +163,13 @@ def test_again_makes_a_child_job(app_client, song_bytes):
     r = client.post(f"/jobs/{parent['id']}/again", data={"scene": "example:nope"})
     assert r.status_code == 400
     assert client.post("/jobs/missing/again").status_code == 404
+
+
+def test_segment_options(app_client, song_bytes):
+    client, _, _ = app_client
+    job = upload(client, song_bytes, segment="hook", sound_start="0:42", lyrics_source="none").json()
+    assert (job["options"]["segment"], job["options"]["sound_start"]) == ("hook", 42.0)
+    assert upload(client, song_bytes).json()["options"]["sound_start"] is None
+    assert "segment must be" in upload(client, song_bytes, segment="viral").json()["detail"]
+    assert "isn't a time" in upload(client, song_bytes, sound_start="soon").json()["detail"]
+    assert client.get("/options").json()["segments"] == ["auto", "hook"]
