@@ -37,6 +37,29 @@ def _cmd_still(args: argparse.Namespace) -> int:
     return 0
 
 
+def segment_steering(args: argparse.Namespace) -> dict:
+    """analyse() options for --segment hook and --sound-start, with a line saying what was found."""
+    from .discover.segment import hook_anchors, parse_clock
+
+    if getattr(args, "sound_start", None):
+        return {"sound_start": parse_clock(args.sound_start)}
+    if getattr(args, "segment", "auto") != "hook" or args.start is not None or args.end is not None:
+        return {}
+    from .audio.ingest import probe_duration
+
+    found = hook_anchors(args.title or "", args.artist or "", probe_duration(args.audio))
+    print(found.note)
+    return {"anchors": found.anchors}
+
+
+def _add_segment_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--segment", choices=("auto", "hook"), default="auto",
+                   help="auto: loudest part or drop; hook: the chorus, found from the song's synced lyrics "
+                        "(needs --title and --artist)")
+    p.add_argument("--sound-start", metavar="TIME",
+                   help="where a trending sound starts, e.g. 0:42; the segment opens there")
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
     import soundfile as sf
 
@@ -45,7 +68,9 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
 
     start = time.perf_counter()
     try:
-        timing, segment_audio = analyse(args.audio, start=args.start, end=args.end, tempo_scale=args.tempo_scale)
+        steer = segment_steering(args)
+        timing, segment_audio = analyse(args.audio, start=args.start, end=args.end, tempo_scale=args.tempo_scale,
+                                        **steer)
     except (AudioError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -82,7 +107,9 @@ def _cmd_clip(args: argparse.Namespace) -> int:
             print(f"reusing {timing_path} and {segment_path}")
         else:
             t0 = time.perf_counter()
-            timing, segment = analyse(args.audio, start=args.start, end=args.end, tempo_scale=args.tempo_scale)
+            steer = segment_steering(args)
+            timing, segment = analyse(args.audio, start=args.start, end=args.end, tempo_scale=args.tempo_scale,
+                                      **steer)
             write_timing(timing, timing_path)
             sf.write(str(segment_path), segment.samples, segment.sr)
             seg = timing["segment"]
@@ -366,8 +393,8 @@ def _cmd_ui(args: argparse.Namespace) -> int:
 
 def _add_director_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", help="director model as provider:model (default: $VINYLVERSE_MODEL)")
-    p.add_argument("--title", help="song title, for the director")
-    p.add_argument("--artist", help="artist, for the director")
+    p.add_argument("--title", help="song title, for the director and --segment hook")
+    p.add_argument("--artist", help="artist, for the director and --segment hook")
     p.add_argument("--lyrics", help="text file with the lyrics (sent to the model, never shown in the clip)")
     p.add_argument("--hint", help='style wish, e.g. "cozy winter night" or "neon"')
     p.add_argument("--attempts", type=int, default=4, help="first try plus retries (default 4)")
@@ -395,6 +422,9 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--end", type=float, help="segment end in seconds (snapped to a bar line)")
     analyze.add_argument("--tempo-scale", type=float, default=1, choices=[0.5, 1, 2],
                          help="fix a half- or double-time tempo: 2 doubles the beats, 0.5 halves them")
+    _add_segment_options(analyze)
+    analyze.add_argument("--title", default="", help="song title, for --segment hook")
+    analyze.add_argument("--artist", default="", help="song artist, for --segment hook")
     analyze.set_defaults(func=_cmd_analyze)
 
     clip = sub.add_parser("clip", help="turn a song into a beat-reactive vinyl clip (MP4)")
@@ -404,6 +434,7 @@ def build_parser() -> argparse.ArgumentParser:
     clip.add_argument("--end", type=float, help="segment end in seconds (snapped to a bar line)")
     clip.add_argument("--tempo-scale", type=float, default=1, choices=[0.5, 1, 2],
                       help="fix a half- or double-time tempo: 2 doubles the beats, 0.5 halves them")
+    _add_segment_options(clip)
     clip.add_argument("--scale", type=float, default=1.0, help="frame scale, e.g. 0.5 for a quick preview")
     clip.add_argument("--reuse", action="store_true",
                       help="reuse timing.json and segment.wav already in the output folder")

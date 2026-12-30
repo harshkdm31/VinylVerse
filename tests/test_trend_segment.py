@@ -19,10 +19,10 @@ def test_without_anchors_the_drop_wins(song_file):
 def test_a_hook_anchor_beats_the_drop(song_file):
     path, song = song_file
     verse = song.section_starts[1]
-    timing, clip = analyse(path, anchors=[Anchor(verse + 0.4, "hook 'snow keeps falling' (3 times)")])
+    timing, clip = analyse(path, anchors=[Anchor(verse + 0.4, "lyrics hook (comes back 3 times)")])
     seg = timing["segment"]
     assert abs(seg["start"] - verse) < 0.06  # the bar line at or just before the hook
-    assert seg["reason"].startswith("hook 'snow keeps falling' (3 times) at 0:")
+    assert seg["reason"].startswith("lyrics hook (comes back 3 times) at 0:")
     assert 15 <= seg["end"] - seg["start"] <= 30
 
 
